@@ -1,23 +1,28 @@
 {
-  "name": "patrascumario",
-  "main": "src/worker.js",
-  "compatibility_date": "2026-12-01",
-  "preview_urls": false,
-  "assets": {
-    "directory": "./public",
-    "binding": "ASSETS",
-    "run_worker_first": true,
-    "html_handling": "none"
-  },
-  "vars": {
-    "REQUIRE_CF_ACCESS": "true"
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "patrascumario_leads",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
-      "migrations_dir": "migrations"
-    }
-  ]
+	"name": "patrascumario",
+	"main": "src/worker.js",
+	"compatibility_date": "2026-12-01",
+	"preview_urls": false,
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"run_worker_first": true,
+		"html_handling": "none"
+	},
+	"vars": {
+		"REQUIRE_CF_ACCESS": "true"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "patrascumario_leads",
+			"database_id": "b2760aed-a584-4fb9-9f70-0370008445c2",
+			"migrations_dir": "migrations"
+		},
+		{
+			"binding": "patrascumario_leads",
+			"database_name": "patrascumario_leads",
+			"database_id": "b2760aed-a584-4fb9-9f70-0370008445c2"
+		}
+	]
 }
