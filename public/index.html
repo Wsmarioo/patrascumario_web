@@ -16,8 +16,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500;1,600;1,700;1,800&amp;display=swap">
   <link rel="stylesheet" href="./styles.css">
-  <script>try { if (localStorage.getItem("pm_region") === "RO") document.documentElement.classList.add("restoring"); } catch {}</script>
-  <script defer src="./script.js"></script>
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <script defer src="/script.js"></script>
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -36,11 +36,11 @@
 <body>
   <a class="skip" href="#main"><span data-text="skip">Skip to content</span></a>
   <header><div class="wrap nav">
-    <a class="brand" href="#top"><svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="10" stroke="currentColor" stroke-width="2.5"/><path d="M11 34V14h9a6 6 0 0 1 0 12h-9m11 8V17l7 10m8-13v20" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/><path d="m29 27 8-13" stroke="#059669" stroke-width="3.6" stroke-linecap="round"/></svg><span><b>Patrascu Mario</b><small>Web design</small></span></a>
+    <a class="brand" href="#top"><span class="mark" aria-hidden="true">PM<img src="/assets/pm_logo.webp" width="40" height="40" alt="" onerror="this.hidden=true"></span><span><b>Patrascu Mario</b><small>Web design</small></span></a>
     <nav><a href="#work"><span data-text="work">Work</span></a>
       <a href="#comparison"><span data-text="compare">Comparison</span></a>
       <a href="#what-you-need"><span data-text="needs">What You Need</span></a></nav>
-    <div class="region"><button type="button" data-region="EN" aria-pressed="true" lang="en">EN · USD</button><button type="button" data-region="RO" aria-pressed="false" lang="ro">RO · RON</button></div>
+    <label class="region"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span class="sr-only"><span data-text="region">Region and currency</span></span><select data-region-picker><option value="US">United States (EN · USD)</option><option value="UK">United Kingdom (EN · GBP)</option><option value="EU">Europe / Int. (EN · EUR)</option><option value="RO">România (RO · RON)</option></select></label>
     <a class="button primary" href="#contact"><span data-text="preview">Request a Preview</span></a>
   </div></header>
   <main id="main" class="wrap">
@@ -49,41 +49,49 @@
         <h1><span data-text="headline">Fast, mobile-first websites for local shops.</span></h1><p class="lead"><span data-text="intro">A dedicated one-page site helps Google understand your business and gives visitors on their phones a clear view of your services, prices and booking links.</span></p>
         <div class="actions"><a class="button primary" href="#contact"><span data-text="preview">Request a Preview</span></a><a class="button secondary" href="#work"><span data-text="see">See Live Demo</span></a></div>
       </div>
-      <figure class="frame"><div class="chrome"><i aria-hidden="true"></i><span data-text="domain">stillwellbarbers.com</span></div>
-        <div class="screen"><div class="mini" aria-hidden="true"><b><span data-text="shop">Stillwell Barbers</span></b><strong><span data-text="sample">Services &amp; bookings</span></strong></div><img id="shot" src="./assets/barber_preview.webp" width="1080" height="635" alt=""></div>
-        <figcaption><span data-text="type">Barbershop concept</span><a class="launch" data-demo href="https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=en" target="_blank" rel="noopener"><span data-text="open">Open live demo</span> <span aria-hidden="true">↗</span></a></figcaption>
+      <div class="workflow card inset">
+        <h2><span data-text="workflow">How a site goes live</span></h2>
+        <ol><li><span class="step" aria-hidden="true">01</span><span data-text="step1">Send your Maps link and prices</span></li><li><span class="step" aria-hidden="true">02</span><span data-text="step2">Review your working preview in 24–48 hours</span></li><li><span class="step" aria-hidden="true">03</span><span data-text="step3">Approve it and connect your domain</span></li></ol>
+        <div class="specs"><span data-text="mobile">Mobile-first · 375px</span><span data-text="seo">LocalBusiness SEO</span><span data-text="monthly">$0/mo</span></div>
+      </div>
+    </section>
+    <section id="work" class="work" data-reveal>
+      <figure class="frame">
+        <div class="chrome"><i aria-hidden="true"></i><span data-text="domain">stillwellbarbers.com</span></div>
+        <div class="screen"><div class="mini" aria-hidden="true"><b><span data-text="shop">Stillwell Barbers</span></b><strong><span data-text="sample">Services &amp; bookings</span></strong></div><img id="shot" src="/assets/barber_preview.webp" width="1080" height="635" alt="" onerror="this.hidden=true"></div>
+        <figcaption><div><h2><span data-text="shop">Stillwell Barbers</span></h2><p><span data-text="custom">This is a working barbershop demo. I build your site around your own photos, prices, reviews and booking method.</span></p></div><a class="button secondary" data-demo href="https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=en" target="_blank" rel="noopener"><span data-text="open">Open live demo</span> <span aria-hidden="true">↗</span></a></figcaption>
       </figure>
     </section>
-    <section id="work" class="work card">
-      <img src="./assets/barber_work.webp" width="508" height="508" alt="" loading="lazy">
-      <div><p class="eyeline"><span data-text="shop">Stillwell Barbers</span></p><h2><span data-text="demoTitle">A barbershop, on one page.</span></h2><p><span data-text="custom">Explore the working concept below. For your site, I use your photos, prices and reviews, and connect the booking method your customers already use.</span></p><a class="launch" data-demo href="https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=en" target="_blank" rel="noopener"><span data-text="open">Open live demo</span> <span aria-hidden="true">↗</span></a></div>
-    </section>
-    <section id="comparison"><h2><span data-text="comparison">What changes with a website?</span></h2>
+    <section id="comparison" data-reveal><h2><span data-text="comparison">What changes with a website?</span></h2>
       <div class="card comparison"><div class="columns"><h3><span data-text="social">Google Maps / social media only</span></h3><h3><span data-text="site">Google Maps + a dedicated one-page site</span></h3></div>
         <div class="comparison-row"><h3><span data-text="search">Google Search &amp; Maps visibility</span></h3><div class="columns"><p><span data-text="searchA">Social profiles give Google limited structured information about individual services.</span></p><p><span data-text="searchB">Service descriptions, your city and LocalBusiness structured data help Google understand what you offer and where.</span></p></div></div>
         <div class="comparison-row"><h3><span data-text="hours">Prices &amp; hours on mobile</span></h3><div class="columns"><p><span data-text="hoursA">Customers may have to scroll past old posts to find current prices or holiday hours.</span></p><p><span data-text="hoursB">Services, prices, hours and your address are together, easy to check in seconds.</span></p></div></div>
-        <div class="comparison-row"><h3><span data-text="booking">Calling &amp; booking</span></h3><div class="columns"><p><span data-text="bookingA">Customers may copy a number or exchange several messages to arrange a visit.</span></p><p><span data-text="bookingB">A fixed mobile button can call, open WhatsApp or link to Booksy, Fresha, Square, Mero or Stailer.</span></p></div></div>
+        <div class="comparison-row"><h3><span data-text="booking">Calling &amp; booking</span></h3><div class="columns"><p><span data-text="bookingA">Customers may copy a number or exchange several messages to arrange a visit.</span></p><p><span data-text="bookingB">A fixed mobile button can call or open Booksy, Fresha or Square.</span></p></div></div>
         <div class="comparison-row"><h3><span data-text="own">Ownership &amp; control</span></h3><div class="columns"><p><span data-text="ownA">Social platforms decide how posts are shown and when their layouts change.</span></p><p><span data-text="ownB">You own your domain and control the page, with fast static hosting and no monthly platform fees.</span></p></div></div>
       </div>
     </section>
-    <section id="what-you-need" class="pair">
-      <article class="card inset"><h2><span data-text="package">One clear package</span></h2><p class="price"><span data-text="price">$350 – $450</span></p><p><span data-text="offer">A custom-coded, one-page static website for your business.</span></p><ul><li><span data-text="delivery">Delivery in 24–48 hours after I receive your materials</span></li><li><span data-text="revisions">2 rounds of revisions included</span></li><li><span data-text="hosting">Custom domain connection and $0 monthly hosting fees</span></li></ul><p class="terms"><span data-text="payment">30% upfront · 70% upon approval</span></p><a class="button primary" href="#contact"><span data-text="preview">Request a Preview</span></a></article>
-      <article class="card inset"><h2><span data-text="needTitle">What I need from you</span></h2><ol><li><span data-text="maps">Your Google Maps listing link</span></li><li><span data-text="services">Your services and current prices</span></li><li><span data-text="photos">Shop and work photos, or permission to use photos from your Maps or Facebook page</span></li><li><span data-text="logo">A short note about your business and your logo, if you have one</span></li><li><span data-text="publicBooking">Your public booking link (Booksy, Fresha, Square, Mero or Stailer), or your phone or WhatsApp number</span></li></ol><small><span data-text="privacy">I only need public links. No passwords or account logins are required.</span></small></article>
+    <section id="what-you-need" class="pair" data-reveal>
+      <article class="card inset"><h2><span data-text="package">One clear package</span></h2><p class="price"><span data-text="price">$350 – $450</span></p><p><span data-text="offer">A custom-coded, one-page static website for your business.</span></p><ul><li><span data-text="delivery">Delivery in 24–48 hours after I receive your materials</span></li><li><span data-text="revisions">2 rounds of revisions included</span></li><li><span data-text="hosting">Custom domain connection and static hosting at $0/mo</span></li></ul><p class="terms"><span data-text="payment">30% upfront · 70% upon approval</span></p><a class="button primary" href="#contact"><span data-text="preview">Request a Preview</span></a></article>
+      <article class="card inset"><h2><span data-text="needTitle">What I need from you</span></h2><ol><li><span data-text="maps">Your Google Maps listing link</span></li><li><span data-text="services">Your services and current prices</span></li><li><span data-text="photos">Shop and work photos, or permission to use photos from your Maps or Facebook page</span></li><li><span data-text="logo">A short note about your business and your logo, if you have one</span></li><li><span data-text="publicBooking">Your public booking link (Booksy, Fresha or Square), or your phone or WhatsApp number</span></li></ol><small><span data-text="privacy">I only need public links. No passwords or account logins are required.</span></small></article>
     </section>
-    <section class="about card inset"><h2><span data-text="about">About Mario</span></h2><p><span data-text="bio">I’m Mario, an independent web designer working directly with local shop owners. I design and code each page myself, from the first preview to launch. When you need a change, you reach me directly, without account managers, outsourcing or ticket queues.</span></p></section>
-    <section id="contact" class="contact"><div><h2><span data-text="contact">Request a preview</span></h2><p><span data-text="note">Send me your shop link and a few details about the page you have in mind.</span></p>
+    <section class="about card inset" data-reveal><h2><span data-text="about">About Mario</span></h2><p><span data-text="bio">I’m Mario, an independent web designer. We work one-on-one from the first preview to launch. I handle the design, code and changes myself.</span></p></section>
+    <section id="contact" class="contact" data-reveal><div><h2><span data-text="contact">Request a preview</span></h2><p><span data-text="note">Send me your shop link and a few details about the page you have in mind.</span></p>
       <a class="contact-link card" href="https://www.facebook.com/profile.php?id=61597208517888"><strong><span data-text="facebook">Facebook Page</span></strong>Patrascu Mario - Web design</a>
       <a class="contact-link card" href="mailto:bypatrascumario@gmail.com"><strong><span data-text="email">Email</span></strong>bypatrascumario@gmail.com</a>
-      </div><form class="card inset" action="https://api.web3forms.com/submit" method="post">
-        <label><span data-text="business">Business name</span><input name="business" type="text" autocomplete="organization" required></label>
-        <label><span data-text="link">Google Maps or Facebook link</span><input name="link" type="url" autocomplete="url" required></label>
-        <label><span data-text="reply">Email or phone</span><input name="reply" type="text" autocomplete="off" required></label>
-        <label><span data-text="notes">Project notes</span><textarea name="notes" rows="4"></textarea></label>
+      </div><form class="card inset" action="/api/inquiries" method="post">
+        <label><span data-text="business">Business name</span><input name="business" maxlength="120" type="text" autocomplete="organization" required></label>
+        <label><span data-text="link">Google Maps or Facebook link</span><input name="link" maxlength="500" type="url" autocomplete="url" required></label>
+        <label><span data-text="method">Preferred contact method</span><select name="contact_method" required><option value="Facebook">Facebook</option><option value="Email">Email</option><option value="WhatsApp">WhatsApp</option></select></label>
+        <label><span id="contact-label" data-text="facebookValue">Facebook profile or Page link</span><input name="contact_value" type="url" required maxlength="500" placeholder="Facebook profile or Page link"></label>
+        <label><span data-text="notes">Any notes or questions (optional)</span><textarea name="notes" rows="3" maxlength="1500"></textarea></label>
+        <div hidden><label>Website<input name="website_hp" tabindex="-1" autocomplete="off"></label></div>
+        <input type="hidden" name="region" value="US">
         <button class="button primary" type="submit"><span data-text="send">Send request</span></button><p id="feedback" role="status"></p>
       </form>
     </section>
   </main>
-  <footer><div class="wrap foot"><a class="brand" href="#top"><svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="10" stroke="currentColor" stroke-width="2.5"/><path d="M11 34V14h9a6 6 0 0 1 0 12h-9m11 8V17l7 10m8-13v20" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/><path d="m29 27 8-13" stroke="#059669" stroke-width="3.6" stroke-linecap="round"/></svg><span><b>Patrascu Mario</b><small>Web design</small></span></a><small>© 2026 Patrascu Mario - Web design</small><a href="#top"><span data-text="top">Back to top</span> ↑</a></div></footer>
+  <footer><div class="wrap foot"><a class="brand" href="#top"><span class="mark" aria-hidden="true">PM<img src="/assets/pm_logo.webp" width="40" height="40" alt="" onerror="this.hidden=true"></span><span><b>Patrascu Mario</b><small>Web design</small></span></a><small>© 2026 Patrascu Mario - Web design</small><label class="region"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span class="sr-only"><span data-text="region">Region and currency</span></span><select data-region-picker><option value="US">United States (EN · USD)</option><option value="UK">United Kingdom (EN · GBP)</option><option value="EU">Europe / Int. (EN · EUR)</option><option value="RO">România (RO · RON)</option></select></label><a href="#top"><span data-text="top">Back to top</span> ↑</a></div></footer>
   <div class="mobile-bar"><a class="button primary" href="#contact"><span data-text="preview">Request a Preview</span></a><a class="button secondary" href="https://www.facebook.com/profile.php?id=61597208517888"><span data-text="facebook">Facebook Page</span></a></div>
+  <aside class="region-prompt card" id="region-prompt" hidden aria-labelledby="region-question"><p id="region-question"><span data-text="prompt">Showing prices for</span> <strong data-region-label></strong>. <span data-text="promptEnd">Is this right?</span></p><div><label class="region"><span class="sr-only"><span data-text="region">Region and currency</span></span><select data-region-picker><option value="US">United States (EN · USD)</option><option value="UK">United Kingdom (EN · GBP)</option><option value="EU">Europe / Int. (EN · EUR)</option><option value="RO">România (RO · RON)</option></select></label><button type="button" class="button primary" id="confirm-region"><span data-text="confirm">Yes, keep it</span></button></div></aside>
 </body>
 </html>

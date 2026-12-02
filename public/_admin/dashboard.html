@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Inquiries · Patrascu Mario</title>
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/dashboard_style.css">
+  <script defer src="/dashboard_script.js"></script>
+</head>
+<body class="admin-page">
+  <header><div class="wrap nav"><a class="brand" href="/"><span class="mark" aria-hidden="true">PM<img src="/assets/pm_logo.webp" width="40" height="40" alt="" onerror="this.hidden=true"></span><span><b>Patrascu Mario</b><small>Web design</small></span></a><a href="/cdn-cgi/access/logout">Sign out</a></div></header>
+  <main class="wrap">
+    <h1>Inquiries</h1>
+    <dl id="summary" class="summary">
+      <div class="card"><dt>Total leads</dt><dd id="total">—</dd></div>
+      <div class="card"><dt>New</dt><dd id="new">—</dd></div>
+      <div class="card"><dt>In progress</dt><dd id="progress">—</dd></div>
+      <div class="card"><dt>Won</dt><dd id="won">—</dd></div>
+    </dl>
+    <div class="toolbar">
+      <div id="filters" role="group" aria-label="Filter by status"></div>
+      <label>Search leads <input id="search" type="search" placeholder="Business, contact or notes"></label>
+    </div>
+    <p id="admin-feedback" role="status">Loading inquiries…</p>
+    <div id="inquiries"></div>
+  </main>
+  <template id="lead-template">
+    <article class="card lead-card">
+      <div class="lead-identity"><h2></h2><p><time></time> <span class="badge"></span></p><a class="listing" target="_blank" rel="noopener noreferrer">Open listing ↗</a></div>
+      <div class="lead-contact"><strong class="method"></strong><a class="contact-value"></a><button type="button" class="copy">Copy contact</button><p class="client-notes"></p></div>
+      <form class="lead-edit">
+        <label>Status <select name="status"></select></label>
+        <label>Admin notes <textarea name="admin_notes" rows="2" maxlength="2000"></textarea></label>
+        <div class="actions"><button type="submit" class="button primary">Save</button><button type="button" class="button secondary archive">Archive</button><button type="button" class="button secondary delete">Delete</button></div>
+        <p class="row-status" role="status"></p>
+      </form>
+    </article>
+  </template>
+</body>
+</html>
