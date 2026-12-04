@@ -65,45 +65,16 @@ export function validateInquiry(input) {
   return { business, listing: listing.href, method, contact, notes: field(input.notes, 1500) };
 }
 
-async function notify(env, lead, region) {
-  const title = "Website inquiry · " + region;
-  const message = [lead.business, lead.listing, lead.method + ": " + lead.contact, lead.notes].filter(Boolean).join("\n");
-  const targets = [];
-  if (env.WEB3FORMS_ACCESS_KEY) {
-    targets.push(["Web3Forms", "https://api.web3forms.com/submit", JSON.stringify({
-      access_key: env.WEB3FORMS_ACCESS_KEY, subject: title, message
-    }), "application/json"]);
-  }
-  if (env.NOTIFY_WEBHOOK_URL) {
-    const url = webUrl(env.NOTIFY_WEBHOOK_URL);
-    if (url?.protocol === "https:") {
-      const plain = url.hostname === "ntfy.sh";
-      // Send a summary without client contact details to shared notification channels.
-      const alert = title + "\nNew lead. Open the private dashboard for details.";
-      targets.push(["webhook", url.href, plain ? alert : JSON.stringify({ content: alert, allowed_mentions: { parse: [] } }), plain ? "text/plain" : "application/json"]);
-    }
-  }
-  await Promise.all(targets.map(async ([name, url, body, type]) => {
-    try {
-      const response = await fetch(url, {
-        method: "POST", headers: { "content-type": type }, body,
-        redirect: "error", signal: AbortSignal.timeout(10000)
-      });
-      if (!response.ok || (name === "Web3Forms" && !(await response.json()).success)) {
-        console.warn(name + " notification failed", response.status);
-      }
-    } catch {
-      console.warn(name + " notification failed");
-    }
-  }));
-}
-
 export async function createInquiry(request, env, ctx, inferredRegion) {
   const input = await readJson(request);
   const lead = validateInquiry(input);
   if (!lead) return json({ error: "Invalid inquiry" }, 400);
+
+  // Resolve region and Cloudflare edge country metadata.
   const region = isRegion(input.region) ? input.region : inferredRegion;
   const country = /^[A-Z]{2}$/.test(request.cf?.country || "") ? request.cf.country : null;
+
+  // Persist the inquiry directly to Cloudflare D1 for the /admin dashboard.
   if (env.DB) {
     await env.DB.prepare(
       "INSERT INTO inquiries (created_at, region, country, business_name, listing_url, contact_method, contact_value, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -112,10 +83,9 @@ export async function createInquiry(request, env, ctx, inferredRegion) {
     console.warn("D1 binding unavailable");
     if (env.LOCAL_DEV !== "true") return json({ error: "Inquiry storage unavailable" }, 503);
   }
-  ctx.waitUntil(notify(env, lead, region));
+
   return json({ success: true }, 201);
 }
-
 export async function adminApi(request, env, pathname) {
   const match = pathname.match(/^\/api\/admin\/inquiries(?:\/([1-9]\d*))?$/);
   if (!match) return json({ error: "Not found" }, 404);
