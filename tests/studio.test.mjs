@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import worker from "../src/worker.js";
@@ -53,6 +54,39 @@ test("admin rejects a forged identity header even with the allowlisted email", a
   assert.equal(await canAccessAdmin(request, { REQUIRE_CF_ACCESS: "true", ADMIN_EMAIL: "admin@example.com",
     CF_ACCESS_ISSUER: "https://test.cloudflareaccess.com", CF_ACCESS_AUD: "test" }), false);
   assert.equal((await worker.fetch(request, {}, {})).status, 403);
+});
+
+test("admin verifies signed Access tokens from the assertion header or authorization cookie", async t => {
+  const issuer = "https://test.cloudflareaccess.com";
+  const email = "admin@example.com";
+  const now = Math.floor(Date.now() / 1000);
+  const env = { CF_ACCESS_ISSUER: issuer + "/", CF_ACCESS_AUD: "studio", ADMIN_EMAIL: " ADMIN@example.com " };
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key" };
+  const certs = t.mock.method(globalThis, "fetch", async () => Response.json({ keys: [jwk] }));
+  const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+  function token(overrides = {}) {
+    const header = encode({ alg: "RS256", kid: jwk.kid });
+    const payload = encode({ iss: issuer, aud: ["studio"], exp: now + 60, email, ...overrides });
+    const message = header + "." + payload;
+    return message + "." + sign("sha256", Buffer.from(message), privateKey).toString("base64url");
+  }
+  const verify = headers => canAccessAdmin(new Request("https://studio.workers.dev/admin", { headers }), env);
+  const cookie = jwt => ({ Cookie: "pm_region=RO; CF_Authorization=" + jwt + "; other=1" });
+  const valid = token();
+  assert.equal(await verify({ "Cf-Access-Jwt-Assertion": valid, "Cf-Access-Authenticated-User-Email": email }), true);
+  assert.equal(await verify(cookie(valid)), true);
+  assert.ok(certs.mock.calls.every(call => call.arguments[0] === issuer + "/cdn-cgi/access/certs"));
+  assert.equal(await verify({ ...cookie(valid), "Cf-Access-Jwt-Assertion": "invalid" }), false);
+  assert.equal(await verify({ ...cookie(valid), "Cf-Access-Authenticated-User-Email": "other@example.com" }), false);
+  assert.equal(await verify({ Cookie: "Other_CF_Authorization=" + valid }), false);
+  for (const claims of [
+    { aud: ["other"] }, { exp: now - 1 }, { email: "other@example.com" },
+    { email: null }, { nbf: now + 60 }, { iss: issuer + "/other" }
+  ]) {
+    assert.equal(await verify(cookie(token(claims))), false, JSON.stringify(claims));
+  }
+  assert.equal(await verify(cookie(valid.slice(0, valid.lastIndexOf(".") + 1) + "AAAA")), false);
 });
 
 test("source files are valid UTF-8 without a BOM", () => {
