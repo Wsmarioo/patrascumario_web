@@ -1,5 +1,5 @@
 {
-	"name": "patrascumario",
+	"name": "patrascumario-web",
 	"main": "src/worker.js",
 	"compatibility_date": "2026-12-01",
 	"preview_urls": false,
