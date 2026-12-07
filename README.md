@@ -10,14 +10,24 @@ A zero-build Cloudflare Worker with four edge-rendered regions, D1 inquiry stora
 4. Run unit checks: `npm test`.
 5. Run syntax checks and full isolated local Worker + D1 integration tests (uses a temporary `--persist-to` directory and ephemeral port): `npm run check && npm run test:integration`.
 
-## Migrations and deployment order
+## Migrations and deployment safety
 
-1. Database migrations in `migrations/`:
+1. Database migrations in `migrations/` (apply in order):
    - `0001_init.sql`: `inquiries` table
    - `0002_rate_limits.sql`: `rate_limits` table for IP-hashed inquiry rate limiting
    - `0003_crm.sql`: `leads` and `suppressions` tables
    - `0004_automation.sql`: `notifications`, `automation_state`, and `automation_actions` tables
-2. Before deploying new code to production via GitHub-to-Cloudflare Workers Builds (`main` branch, deploy command `npx wrangler deploy`), apply pending migrations to the remote D1 database in order: `npx wrangler d1 migrations apply DB --remote`.
+   - `0005_remediation.sql`: lead versioning, legacy CSV fields, DB dedupe indexes, notification attempt leases, `automation_locks`, `daily_quotas`, and separate `owner_notifications_enabled` policy
+2. **Pre-migration verification & backup (required before `--remote`):**
+   - Verify `wrangler.jsonc` binds `DB` to `patrascumario_leads` (`b2760aed-a584-4fb9-9f70-0370008445c2`) and verify EU jurisdiction in Cloudflare Dashboard (`npx wrangler d1 info patrascumario_leads`).
+   - Export an independent backup before migrating: `npx wrangler d1 export patrascumario_leads --remote --output=backup-$(date -u +%Y%m%dT%H%M%SZ).sql` (store encrypted off-repo; never commit).
+   - Record row counts (`SELECT COUNT(*) FROM inquiries;` and `leads`) before and after migration.
+3. **Apply remote migrations before deploying compatible Worker code:**
+   - Run `npx wrangler d1 migrations apply DB --remote` manually (never auto-migrate on ordinary Git pushes).
+   - Merge to `main` to trigger Cloudflare Workers Builds (`npx wrangler deploy`, root directory `/`).
+4. **Rollback procedure:**
+   - Worker code rollback: `npx wrangler rollback` (or revert commit on `main`).
+   - Database rollback: rolling back Worker code does not revert D1 schema. Migrations are additive (`ALTER TABLE ... ADD COLUMN` / `CREATE TABLE IF NOT EXISTS`) so the previous Worker continues working. If a data restore is ever required, restore to a separate/staging D1 first, reconcile newer inquiries/opt-outs, and use D1 Time Travel (`npx wrangler d1 time-travel info patrascumario_leads`) or verified backup restore without overwriting fresh customer records.
 
 ## Production D1 and Worker
 
