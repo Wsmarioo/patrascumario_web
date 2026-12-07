@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -22,7 +23,7 @@ async function waitForReady(url, proc) {
       throw new Error(`wrangler dev exited early with code ${proc.exitCode}`);
     }
     try {
-      const res = await fetch(url + "/api/regions");
+      const res = await fetch(url + "/api/regions",{redirect:"error"});
       if (res.ok) return;
     } catch {
       // Server not listening yet.
@@ -37,38 +38,33 @@ const persistDir = path.join(tmpDir, "state");
 const xdgDir = path.join(tmpDir, "xdg");
 fs.mkdirSync(xdgDir, { recursive: true });
 
-// H1: Strip any production credentials/tokens from the test subprocess environment.
-const cleanEnv = { ...process.env };
-for (const secretKey of [
-  "NOTIFY_WEBHOOK_URL",
-  "WEB3FORMS_ACCESS_KEY",
-  "CF_ACCESS_AUD",
-  "CF_ACCESS_ISSUER",
-  "ADMIN_EMAIL",
-  "RATE_LIMIT_SALT",
-  "CLOUDFLARE_API_TOKEN",
-  "CLOUDFLARE_ACCOUNT_ID"
-]) {
-  delete cleanEnv[secretKey];
+const testId = randomUUID();
+const project = process.cwd();
+const env = { PATH:process.env.PATH, HOME:tmpDir, XDG_CONFIG_HOME:xdgDir, CI:"true", WRANGLER_SEND_METRICS:"false" };
+const wranglerBin = path.join(project,"node_modules/.bin/wrangler");
+for (const name of ["src","public","migrations","scripts","tests","package.json"]) {
+  fs.cpSync(path.join(project,name),path.join(tmpDir,name),{recursive:true});
 }
-
-const env = { ...cleanEnv, XDG_CONFIG_HOME: xdgDir, CI: "true" };
-const wranglerBin = path.resolve("node_modules/.bin/wrangler");
+const config = JSON.parse(fs.readFileSync("wrangler.local.json","utf8"));
+config.main = "scripts/test_worker.mjs";
+config.vars.TEST_RUN_ID = testId;
+fs.writeFileSync(path.join(tmpDir,"wrangler.jsonc"),JSON.stringify(config));
 let devProc;
 
 try {
   execFileSync(wranglerBin, ["d1", "migrations", "apply", "DB", "--local", "--persist-to", persistDir], {
-    env,
+    cwd:tmpDir, env,
     input: "y\n",
     stdio: ["pipe", "inherit", "inherit"]
   });
 
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  fs.writeFileSync(path.join(tmpDir,".integration-target"),JSON.stringify({url:baseUrl,id:testId}),{mode:0o600});
   devProc = spawn(
     wranglerBin,
     [
-      "dev",
+      "dev", "--local",
       "--ip", "127.0.0.1",
       "--port", String(port),
       "--persist-to", persistDir,
@@ -79,7 +75,7 @@ try {
       "--var", "RATE_LIMIT_SALT:test-isolated-salt",
       "--show-interactive-dev-session=false"
     ],
-    { env, stdio: ["ignore", "pipe", "pipe"] }
+    { cwd:tmpDir, env, stdio: ["ignore", "pipe", "pipe"] }
   );
 
   let logs = "";
@@ -94,7 +90,8 @@ try {
   }
 
   execFileSync(process.execPath, ["--test", "tests/studio.test.mjs"], {
-    env: { ...env, STUDIO_TEST_URL: baseUrl },
+    cwd: tmpDir,
+    env: { ...env, STUDIO_TEST_URL: baseUrl, STUDIO_TEST_ID:testId },
     stdio: "inherit"
   });
 } finally {

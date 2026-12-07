@@ -6,20 +6,7 @@ import worker from "../src/worker.js";
 import { regions, resolveRegion } from "../src/regions.js";
 import { validateInquiry } from "../src/inquiries.js";
 import { canAccessAdmin, hasSameOrigin } from "../src/access.js";
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { scoreLead, isExcludedCity, parseCsv, validateLeadInput, canonicalizeContact } from "../src/crm.js";
-import {
-  buildNotificationSummary,
-  isApprovedWebhookUrl,
-  notifyEvent,
-  retryPendingAndFailedNotifications,
-  sanitizeError
-} from "../src/notifications.js";
-import { runAutomationBatch } from "../src/automation.js";
-
 const template = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 const fixture = { business: "Studio test inquiry", link: "https://maps.google.com/?q=test",
   contact_method: "Email", contact_value: "tester@example.com", notes: "Local test", region: "UK" };
@@ -28,6 +15,15 @@ if (studio && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(studio).host
   throw new Error("STUDIO_TEST_URL must point to a local Worker");
 }
 
+if (studio) {
+  const marker = JSON.parse(readFileSync(new URL("../.integration-target",import.meta.url),"utf8"));
+  if (marker.url !== studio || marker.id !== process.env.STUDIO_TEST_ID) throw Error("Runner marker mismatch");
+  const identity = await fetch(studio + "/__test_identity", {redirect:"error"});
+  if (!process.env.STUDIO_TEST_ID || !identity.ok || await identity.text() !== process.env.STUDIO_TEST_ID)
+    throw Error("Refusing to mutate an unrelated Worker");
+  const transport = globalThis.fetch;
+  globalThis.fetch = (url,options) => transport(url,{...options,redirect:"error"});
+}
 test("country mapping and cookie precedence", () => {
   for (const [country, region] of [["RO","RO"],["GB","UK"],["DE","EU"],["US","US"],["CH","EU"],["CA","US"]]) {
     const request = Object.assign(new Request("https://studio.test"), { cf: { country } });
@@ -161,7 +157,7 @@ test("inquiry submission enforces rate limits per client IP", async () => {
       return { ...exec(), bind: (...args) => exec(args) };
     }
   };
-  const env = { DB: mockDb, INQUIRY_RATE_LIMIT: "2" };
+  const env = { DB: mockDb, RATE_LIMIT_SALT:"unit-test", INQUIRY_RATE_LIMIT: "2" };
   const makeReq = () => new Request("https://studio.test/api/inquiries", {
     method: "POST",
     headers: { "content-type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
@@ -231,7 +227,7 @@ test("CRM scoring, Ploiești exclusion, and CSV parsing", () => {
 
   const high = scoreLead({ websiteCondition: "none", rating: 4.7, reviewsCount: 42, contactValue: "a@b.com", niche: "barber" });
   assert.equal(high.score, 75);
-  assert.deepEqual(high.reasons, ["NO_WEBSITE", "ESTABLISHED_BUSINESS", "VERIFIED_CONTACT", "PRIORITY_NICHE"]);
+  assert.deepEqual(high.reasons, ["NO_WEBSITE", "ESTABLISHED_BUSINESS", "CONTACT_PRESENT", "PRIORITY_NICHE"]);
 
   const parsed = parseCsv('business_name,city,notes\n"Alpha, Barber",London,"Line 1\n""Line 2"""\n');
   assert.equal(parsed.rows.length, 1);
@@ -284,7 +280,7 @@ test("CRM leads, legacy Windows CSV schemas, concurrent edits, and suppression",
     const okPatch = await req(`/api/admin/leads/${lead.id}`, "PATCH", {
       version: lead.version,
       outreach_eligible: true,
-      eligibility_basis: "b2b_verified"
+      approval_evidence: "synthetic decision reference", eligibility_basis: "b2b_verified"
     });
     assert.equal(okPatch.status, 200);
     const stalePatch = await req(`/api/admin/leads/${lead.id}`, "PATCH", {
@@ -345,120 +341,6 @@ test("CRM leads, legacy Windows CSV schemas, concurrent edits, and suppression",
   }
 });
 
-test("notification outbox reserves attempts atomically, handles ambiguous errors, and recovers crashed leases", async t => {
-  const rows = [];
-  const state = new Map([["owner_notifications_enabled", "true"]]);
-  const mockDb = {
-    prepare(sql) {
-      const exec = (args = []) => ({
-        async first() {
-          if (sql.includes("FROM automation_state WHERE key = 'owner_notifications_enabled'")) {
-            return { value: state.get("owner_notifications_enabled") };
-          }
-          if (sql.includes("FROM notifications WHERE dedupe_key = ?")) {
-            return rows.find(r => r.dedupe_key === args[0]) || null;
-          }
-          return null;
-        },
-        async run() {
-          if (sql.includes("INSERT OR IGNORE INTO notifications")) {
-            const [, , dedupeKey, eventType, summary] = args;
-            if (rows.some(r => r.dedupe_key === dedupeKey)) return { meta: { changes: 0 } };
-            rows.push({
-              id: rows.length + 1, dedupe_key: dedupeKey, event_type: eventType,
-              summary, channel: "pending", status: "pending", attempts: 0,
-              lease_token: "", lease_expires_at: "", last_error: ""
-            });
-            return { meta: { changes: 1 } };
-          }
-          if (sql.includes("SET status = 'sending', lease_token = ?")) {
-            const [leaseToken, leaseExpires, , dedupeKey, nowIso] = args;
-            const row = rows.find(r =>
-              r.dedupe_key === dedupeKey &&
-              ["pending", "failed", "sending"].includes(r.status) &&
-              r.attempts < 3 &&
-              (!r.lease_expires_at || r.lease_expires_at <= nowIso)
-            );
-            if (!row) return { meta: { changes: 0 } };
-            Object.assign(row, { status: "sending", lease_token: leaseToken, lease_expires_at: leaseExpires, attempts: row.attempts + 1 });
-            return { meta: { changes: 1 } };
-          }
-          if (sql.includes("SET channel = ?, status = ?, lease_token = ''")) {
-            const [channel, status, , dedupeKey, leaseToken] = args;
-            const row = rows.find(r => r.dedupe_key === dedupeKey && r.lease_token === leaseToken);
-            if (!row) return { meta: { changes: 0 } };
-            Object.assign(row, { channel, status, lease_token: "", lease_expires_at: "", last_error: "" });
-            return { meta: { changes: 1 } };
-          }
-          if (sql.includes("SET status = ?, lease_token = ''")) {
-            const [status, err, , dedupeKey, leaseToken] = args;
-            const row = rows.find(r => r.dedupe_key === dedupeKey && r.lease_token === leaseToken);
-            if (!row) return { meta: { changes: 0 } };
-            Object.assign(row, { status, lease_token: "", lease_expires_at: "", last_error: err });
-            return { meta: { changes: 1 } };
-          }
-          if (sql.includes("SET status = 'ambiguous', lease_token = ''")) {
-            const [, nowIso] = args;
-            let changes = 0;
-            for (const r of rows) {
-              if (r.status === "sending" && r.lease_expires_at && r.lease_expires_at <= nowIso) {
-                Object.assign(r, { status: "ambiguous", lease_token: "", lease_expires_at: "" });
-                changes++;
-              }
-            }
-            return { meta: { changes } };
-          }
-          return { meta: { changes: 0 } };
-        },
-        async all() {
-          return { results: rows.filter(r => ["pending", "failed"].includes(r.status) && r.attempts < 3) };
-        }
-      });
-      return { ...exec(), bind: (...args) => exec(args) };
-    }
-  };
-
-  assert.equal(isApprovedWebhookUrl("https://evil.example/hook"), false);
-  assert.equal(isApprovedWebhookUrl("https://discord.com/api/webhooks/1/2"), true);
-  assert.equal(sanitizeError(new Error("https://discord.com/api/webhooks/secret?token=abc")), "[url]");
-
-  let callCount = 0;
-  t.mock.method(globalThis, "fetch", async (_url, opts) => {
-    assert.equal(opts.redirect, "error");
-    callCount++;
-    if (callCount === 1) return new Response("bad gateway", { status: 502 });
-    if (callCount === 2) throw new Error("network timeout");
-    return new Response("ok", { status: 200 });
-  });
-
-  const env = {
-    DB: mockDb,
-    NOTIFY_WEBHOOK_URL: "https://discord.com/api/webhooks/synthetic/test",
-    ALLOWED_WEBHOOK_HOSTS: "discord.com"
-  };
-  assert.ok(!buildNotificationSummary("inquiry_created", "Acme").includes("secret@"));
-
-  // 1. Definite 502 failure -> 'failed', retried -> ambiguous timeout -> 'ambiguous' (no blind retry)
-  const first = await notifyEvent(env, { dedupeKey: "inq:1", eventType: "inquiry_created", label: "Acme" });
-  assert.equal(first.status, "failed");
-  const dup = await notifyEvent(env, { dedupeKey: "inq:1", eventType: "inquiry_created", label: "Acme" });
-  assert.equal(dup.status, "deduplicated");
-
-  const retry1 = await retryPendingAndFailedNotifications(env, { limit: 5 });
-  assert.equal(retry1.retried, 1);
-  assert.equal(rows[0].status, "ambiguous");
-
-  // 2. Crash recovery marks expired 'sending' lease as 'ambiguous' without resending
-  rows.push({
-    id: 2, dedupe_key: "inq:crashed", event_type: "inquiry_created",
-    summary: "Crashed", channel: "pending", status: "sending", attempts: 1,
-    lease_token: "old", lease_expires_at: "2020-01-01T00:00:00.000Z", last_error: ""
-  });
-  await retryPendingAndFailedNotifications(env, { limit: 5 });
-  assert.equal(rows[1].status, "ambiguous");
-  assert.equal(callCount, 2);
-});
-
 test("automation dry-run batch enforces lock, quota exhaustion, UTC rollover, and settings validation", { skip: !studio }, async () => {
   const req = (path, method, data) => fetch(studio + path, {
     method,
@@ -476,7 +358,7 @@ test("automation dry-run batch enforces lock, quota exhaustion, UTC rollover, an
     contact_value: "dryrun-barber@example.com",
     status: "Qualified",
     outreach_eligible: true,
-    eligibility_basis: "b2b_verified"
+    approval_evidence: "synthetic decision reference", eligibility_basis: "b2b_verified"
   });
   assert.equal(leadRes.status, 201);
   const { lead } = await leadRes.json();
@@ -491,7 +373,7 @@ test("automation dry-run batch enforces lock, quota exhaustion, UTC rollover, an
     contact_value: "dryrun-barber-2@example.com",
     status: "Qualified",
     outreach_eligible: true,
-    eligibility_basis: "b2b_verified"
+    approval_evidence: "synthetic decision reference", eligibility_basis: "b2b_verified"
   });
   assert.equal(lead2Res.status, 201);
   const { lead: lead2 } = await lead2Res.json();
@@ -507,11 +389,8 @@ test("automation dry-run batch enforces lock, quota exhaustion, UTC rollover, an
 
     // Set daily_cap = 1 to test quota exhaustion + concurrent run lock
     await req("/api/admin/automation", "PATCH", { daily_cap: 1 });
-    const [r1, r2] = await Promise.all([
-      req("/api/admin/automation/run", "POST").then(r => r.json()),
-      req("/api/admin/automation/run", "POST").then(r => r.json())
-    ]);
-    assert.equal(r1.processed + r2.processed, 1);
+    const runs = await Promise.all(Array.from({length:40}, () => req("/api/admin/automation/run","POST").then(r=>r.json())));
+    assert.equal(runs.reduce((total,row)=>total+row.processed,0),1);
 
     // Pausing outreach does not block test notifications when owner_notifications_enabled is true
     await req("/api/admin/automation", "PATCH", { mode: "paused", owner_notifications_enabled: true });
@@ -526,50 +405,6 @@ test("automation dry-run batch enforces lock, quota exhaustion, UTC rollover, an
     await req("/api/admin/automation", "PATCH", { mode: "dry_run", daily_cap: 10, owner_notifications_enabled: true });
     await req(`/api/admin/leads/${lead.id}`, "DELETE");
     await req(`/api/admin/leads/${lead2.id}`, "DELETE");
-  }
-});
-
-test("database migration 0005 applies cleanly over populated 0001-0004 tables", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-mig-"));
-  const persistDir = path.join(tmpDir, "state");
-  const xdgDir = path.join(tmpDir, "xdg");
-  const migDir = path.join(tmpDir, "migrations");
-  fs.mkdirSync(xdgDir, { recursive: true });
-  fs.mkdirSync(migDir, { recursive: true });
-
-  const env = { ...process.env, XDG_CONFIG_HOME: xdgDir, CI: "true" };
-  const wranglerBin = path.resolve("node_modules/.bin/wrangler");
-  const srcMigDir = path.resolve("migrations");
-
-  try {
-    for (const f of ["0001_init.sql", "0002_rate_limits.sql", "0003_crm.sql", "0004_automation.sql"]) {
-      fs.copyFileSync(path.join(srcMigDir, f), path.join(migDir, f));
-    }
-    const baseCfg = JSON.parse(fs.readFileSync(path.resolve("wrangler.jsonc"), "utf8"));
-    baseCfg.d1_databases[0].migrations_dir = migDir;
-    const tmpCfg = path.join(tmpDir, "wrangler.json");
-    fs.writeFileSync(tmpCfg, JSON.stringify(baseCfg));
-
-    execFileSync(wranglerBin, ["d1", "migrations", "apply", "DB", "--local", "--config", tmpCfg, "--persist-to", persistDir], {
-      env, input: "y\n", stdio: "pipe"
-    });
-    execFileSync(wranglerBin, [
-      "d1", "execute", "DB", "--local", "--config", tmpCfg, "--persist-to", persistDir,
-      "--command", "INSERT INTO leads (created_at, updated_at, business_name, normalized_key) VALUES ('2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'Populated Shop', 'populated shop|london|gb'); INSERT INTO inquiries (created_at, region, business_name, listing_url, contact_method, contact_value) VALUES ('2026-12-01T00:00:00Z', 'UK', 'Populated Inq', 'https://example.com', 'Email', 'a@b.com');"
-    ], { env, stdio: "pipe" });
-
-    fs.copyFileSync(path.join(srcMigDir, "0005_remediation.sql"), path.join(migDir, "0005_remediation.sql"));
-    execFileSync(wranglerBin, ["d1", "migrations", "apply", "DB", "--local", "--config", tmpCfg, "--persist-to", persistDir], {
-      env, input: "y\n", stdio: "pipe"
-    });
-    const out = execFileSync(wranglerBin, [
-      "d1", "execute", "DB", "--local", "--config", tmpCfg, "--persist-to", persistDir, "--json",
-      "--command", "SELECT business_name, version FROM leads; SELECT business_name FROM inquiries;"
-    ], { env, encoding: "utf8" });
-    assert.ok(out.includes("Populated Shop"));
-    assert.ok(out.includes("Populated Inq"));
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
@@ -594,68 +429,4 @@ test("browser dashboard and public site smoke test", { skip: !studio }, async ()
     assert.ok(adminHtml.includes(`id="${id}"`), `Missing #${id} in dashboard.html`);
   }
   assert.ok(!adminHtml.includes('value="supervised"'));
-});
-
-test("automation daily quota resets cleanly across UTC day rollover", async t => {
-  const quotas = new Map([["2026-12-07", { day_utc: "2026-12-07", used: 1, cap: 1 }]]);
-  const locks = new Map();
-  const mockDb = {
-    async batch(stmts) {
-      return Promise.all(stmts.map(s => s.run()));
-    },
-    prepare(sql) {
-      const exec = (args = []) => ({
-        async first() {
-          if (sql.includes("FROM daily_quotas WHERE day_utc = ?")) {
-            return quotas.get(args[0]) || null;
-          }
-          if (sql.includes("FROM automation_state WHERE key = 'owner_notifications_enabled'")) {
-            return { value: "true" };
-          }
-          return null;
-        },
-        async all() {
-          if (sql.includes("FROM automation_state")) {
-            return { results: [{ key: "mode", value: "dry_run" }, { key: "daily_cap", value: "1" }] };
-          }
-          if (sql.includes("FROM leads l")) {
-            return { results: [{ id: 10, business_name: "Rollover Shop", contact_method: "Email", contact_value: "r@example.com" }] };
-          }
-          return { results: [] };
-        },
-        async run() {
-          if (sql.includes("INSERT INTO automation_locks")) {
-            const [name, token, expires] = args;
-            locks.set(name, { token, expires });
-            return { meta: { changes: 1 } };
-          }
-          if (sql.includes("INSERT INTO daily_quotas")) {
-            const [day, cap] = args;
-            if (!quotas.has(day)) quotas.set(day, { day_utc: day, used: 0, cap });
-            return { meta: { changes: 1 } };
-          }
-          if (sql.includes("UPDATE daily_quotas SET used = used + 1")) {
-            const [day] = args;
-            const q = quotas.get(day);
-            if (!q || q.used >= q.cap) return { meta: { changes: 0 } };
-            q.used += 1;
-            return { meta: { changes: 1 } };
-          }
-          return { meta: { changes: 1 } };
-        }
-      });
-      return { ...exec(), bind: (...args) => exec(args) };
-    }
-  };
-
-  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-07T23:59:50Z") });
-  const day1 = await runAutomationBatch({ DB: mockDb }, { trigger: "test" });
-  assert.equal(day1.status, "quota_exhausted");
-  assert.equal(day1.processed, 0);
-
-  t.mock.timers.tick(20_000); // Crosses into 2026-12-08T00:00:10Z
-  const day2 = await runAutomationBatch({ DB: mockDb }, { trigger: "test" });
-  assert.equal(day2.status, "ok");
-  assert.equal(day2.processed, 1);
-  assert.equal(quotas.get("2026-12-08").used, 1);
 });

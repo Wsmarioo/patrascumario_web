@@ -59,22 +59,33 @@ for (const btn of tabButtons) {
 }
 
 /* ---------- Inquiries (preserved) ---------- */
-function updateView() {
-  const query = search.value.trim().toLowerCase();
-  let visible = 0;
-  for (const lead of leads) {
-    const matchesStatus = filter === "All" || lead.status === filter;
-    const matchesSearch = [lead.business_name, lead.listing_url, lead.contact_value, lead.notes, lead.admin_notes, lead.region]
-      .some(value => value?.toLowerCase().includes(query));
-    cards.get(lead.id).hidden = !(matchesStatus && matchesSearch);
-    if (matchesStatus && matchesSearch) visible++;
-  }
-  feedback.textContent = visible ? visible + " shown" : "No inquiries match this view.";
-  for (const [id, value] of Object.entries({
-    total: leads.length, new: leads.filter(lead => lead.status === "New").length,
-    progress: leads.filter(lead => ["Replied", "Preview Sent"].includes(lead.status)).length,
-    won: leads.filter(lead => lead.status === "Won").length
-  })) document.getElementById(id).textContent = value;
+const pageSize = 100;
+function pager(name,load) {
+  let offset = 0, sequence = 0;
+  const prev = document.getElementById(name+"-prev"), next = document.getElementById(name+"-next");
+  prev.onclick = () => { offset=Math.max(0,offset-pageSize); load(); };
+  next.onclick = () => { offset+=pageSize; load(); };
+  return {
+    start(reset) { if(reset) offset=0; return {sequence:++sequence,offset}; },
+    accept(page,total) {
+      if(page.sequence!==sequence) return false;
+      if(offset>0 && offset>=total) { offset=Math.max(0,Math.floor((total-1)/pageSize)*pageSize); load(); return false; }
+      prev.disabled=offset===0; next.disabled=offset+pageSize>=total; return true;
+    }
+  };
+}
+const inquiryPages=pager("inquiry",loadInquiries);
+async function loadInquiries(reset=false) {
+  const page=inquiryPages.start(reset);
+  const params=new URLSearchParams({limit:pageSize,offset:page.offset,q:search.value,status:filter==="All"?"":filter});
+  try {
+    const data=await api(endpoint+"?"+params);
+    if(!inquiryPages.accept(page,data.total)) return;
+    container.replaceChildren(); cards.clear(); leads=data.inquiries;
+    for(const lead of leads) renderLead(lead);
+    for(const [id,value] of Object.entries(data.counts)) document.getElementById(id).textContent=value;
+    feedback.textContent=leads.length+" shown of "+data.total;
+  } catch { feedback.textContent="Could not load inquiries."; }
 }
 
 function renderLead(lead) {
@@ -130,7 +141,7 @@ function renderLead(lead) {
         cards.delete(lead.id);
         card.remove();
       }
-      updateView();
+      await loadInquiries();
     } catch {
       localFeedback.textContent = "The change could not be saved. Try again.";
     } finally {
@@ -157,16 +168,12 @@ for (const value of ["All", ...statuses]) {
   button.addEventListener("click", () => {
     filter = value;
     for (const option of filters.children) option.setAttribute("aria-pressed", String(option === button));
-    updateView();
+    loadInquiries(true);
   });
   filters.append(button);
 }
-search.addEventListener("input", updateView);
-api(endpoint).then(data => {
-  leads = data.inquiries;
-  for (const lead of leads) renderLead(lead);
-  updateView();
-}).catch(() => { feedback.textContent = "Could not load inquiries. Check your Access session and D1 binding, then refresh."; });
+search.addEventListener("input", () => loadInquiries(true));
+loadInquiries();
 
 /* ---------- CRM Leads ---------- */
 const crmTemplate = document.querySelector("#crm-lead-template");
@@ -227,6 +234,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       const basisOpt = [...form.elements.eligibility_basis.options].some(o => o.value === lead.eligibility_basis);
       form.elements.eligibility_basis.value = basisOpt ? lead.eligibility_basis : "pending_review";
     }
+    form.elements.approval_evidence.value = lead.approval_evidence || "";
     form.elements.outreach_eligible.checked = Boolean(lead.outreach_eligible);
     form.elements.notes.value = lead.notes || "";
     const rowStatus = find(".row-status");
@@ -242,6 +250,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
             version: lead.version,
             status: statusSel.value,
             website_condition: form.elements.website_condition.value,
+            approval_evidence: form.elements.approval_evidence.value,
             eligibility_basis: form.elements.eligibility_basis?.value,
             outreach_eligible: form.elements.outreach_eligible.checked,
             notes: form.elements.notes.value
@@ -249,7 +258,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
         });
         Object.assign(lead, res.lead);
         rowStatus.textContent = "Saved";
-        renderCrmLeads();
+        await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
       }
@@ -279,8 +288,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       if (!confirm("Delete this lead?")) return;
       try {
         await api(`${crmLeadsEndpoint}/${lead.id}`, { method: "DELETE" });
-        crmLeads = crmLeads.filter(item => item.id !== lead.id);
-        renderCrmLeads();
+        await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
       }
@@ -290,15 +298,18 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
   }
 }
 
-async function loadCrmLeads() {
+const crmPages=pager("crm",loadCrmLeads);
+async function loadCrmLeads(reset=false) {
+  const page=crmPages.start(reset);
   crmFeedback.textContent = "Loading leads…";
   try {
-    const params = new URLSearchParams({ limit: "100", offset: "0" });
+    const params = new URLSearchParams({ limit: pageSize, offset: page.offset });
     if (crmFilterStatus.value) params.set("status", crmFilterStatus.value);
     if (crmFilterNiche.value) params.set("niche", crmFilterNiche.value);
     if (crmFilterEligible.value !== "") params.set("eligible", crmFilterEligible.value);
     if (crmSearch.value.trim()) params.set("q", crmSearch.value.trim());
     const data = await api(`${crmLeadsEndpoint}?${params.toString()}`);
+    if (!crmPages.accept(page,data.total)) return;
     crmLeads = data.leads;
     if (data.counts) crmCounts = data.counts;
     crmLoaded = true;
@@ -325,10 +336,10 @@ addLeadForm.addEventListener("submit", async event => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload)
     });
-    crmLeads.unshift(res.lead);
+
     addLeadForm.reset();
     addLeadStatus.textContent = "Lead created.";
-    renderCrmLeads();
+    await loadCrmLeads(true);
   } catch (err) {
     addLeadStatus.textContent = err.message;
   }

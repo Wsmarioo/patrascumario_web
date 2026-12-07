@@ -38,6 +38,7 @@
         <label>Search inquiries <input id="search" type="search" placeholder="Business, contact or notes"></label>
       </div>
       <p id="admin-feedback" role="status">Loading inquiries…</p>
+      <button type="button" id="inquiry-prev" disabled>Previous page</button> <button type="button" id="inquiry-next" disabled>Next page</button>
       <div id="inquiries"></div>
     </section>
 
@@ -140,6 +141,7 @@
         <label>Search leads <input id="crm-search" type="search" placeholder="Business, city, contact or notes"></label>
       </div>
       <p id="crm-feedback" role="status">Open Leads tab to load.</p>
+      <button type="button" id="crm-prev" disabled>Previous page</button> <button type="button" id="crm-next" disabled>Next page</button>
       <div id="crm-leads"></div>
     </section>
 
@@ -252,6 +254,7 @@
             <option value="manual_verified">manual_verified</option>
           </select>
         </label>
+        <label>Approval evidence <input name="approval_evidence" maxlength="500"></label>
         <label class="inline-check"><input type="checkbox" name="outreach_eligible"> Outreach eligible</label>
         <label>Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
         <div class="actions">
