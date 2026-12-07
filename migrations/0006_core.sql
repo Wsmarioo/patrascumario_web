@@ -58,7 +58,11 @@ FROM leads WHERE id IN suppressed_leads AND status!='Opted Out';
 UPDATE leads SET outreach_eligible=0, eligibility_basis='suppressed', status='Opted Out' WHERE id IN suppressed_leads;
 
 CREATE VIEW unsafe_approvals AS SELECT id FROM leads WHERE outreach_eligible!=0 AND (
- outreach_eligible!=1 OR contact_value='' OR country='' OR verified_at='' OR trim(approval_evidence)=''
+ outreach_eligible!=1 OR contact_value='' OR country NOT GLOB '[A-Z][A-Z]' OR julianday(verified_at) IS NULL OR trim(approval_evidence)=''
+ OR contact_method NOT IN ('Email','Phone','WhatsApp','Facebook')
+ OR (contact_method IN ('Phone','WhatsApp') AND (contact_value GLOB '*[^0-9]*' OR length(contact_value) NOT BETWEEN 7 AND 15 OR contact_value LIKE '0%'))
+ OR (contact_method='Email' AND (lower(trim(contact_value))!=contact_value OR contact_value NOT LIKE '%@%.%'))
+ OR (contact_method='Facebook' AND contact_value NOT LIKE 'https://%')
  OR eligibility_basis NOT IN ('express_consent','b2b_verified','inbound_request','manual_verified')
  OR identity_exception!=0 OR status='Opted Out' OR id IN suppressed_leads
  OR EXISTS(SELECT 1 FROM migration_review WHERE kind='suppression' AND resolution=''));
@@ -140,3 +144,8 @@ CREATE TABLE legacy_import_evidence(
  record_json TEXT PRIMARY KEY, imported_at TEXT NOT NULL
 );
 CREATE INDEX actions_by_target ON automation_actions(target_ref,created_at);
+
+CREATE TRIGGER immutable_action_update BEFORE UPDATE ON automation_actions
+BEGIN SELECT RAISE(ABORT,'Action reservations are immutable'); END;
+CREATE TRIGGER immutable_action_delete BEFORE DELETE ON automation_actions
+BEGIN SELECT RAISE(ABORT,'Action reservations are immutable'); END;

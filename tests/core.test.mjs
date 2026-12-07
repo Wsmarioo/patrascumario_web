@@ -153,3 +153,11 @@ test("inquiry pagination and counts share persisted rows; malformed page values 
     const page=await response.json();assert.equal(page.inquiries.length,size);assert.equal(page.counts.total,125);
   }
 });
+
+test("committed reservations survive ordinary edits and cannot be refunded by deletion",async()=>{
+  const env=fixture();
+  await request(env,leads,{...approved,business_name:"Immutable",contact_value:"one@example.test"});
+  assert.equal(env.sql.prepare(reserveActions).run().changes,1);
+  assert.throws(()=>env.sql.exec("DELETE FROM automation_actions"),/immutable/);
+  assert.throws(()=>env.sql.exec("UPDATE automation_actions SET created_at='2000'"),/immutable/);
+});
