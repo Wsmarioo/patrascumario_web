@@ -10,11 +10,7 @@ ALTER TABLE leads ADD COLUMN listed_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE leads ADD COLUMN maps_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE leads ADD COLUMN last_automation_at TEXT NOT NULL DEFAULT '';
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_source_lead_id
-  ON leads (source_lead_id) WHERE source_lead_id != '';
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_identity
-  ON leads (normalized_key, contact_method, contact_value);
+-- Identity constraints are installed after conflict inventory in 0006.
 
 -- H3: Notification attempt lease for atomic reservation and crash recovery
 ALTER TABLE notifications ADD COLUMN lease_token TEXT NOT NULL DEFAULT '';
