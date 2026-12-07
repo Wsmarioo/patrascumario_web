@@ -3,6 +3,9 @@ const crmLeadsEndpoint = "/api/admin/leads";
 const crmImportEndpoint = "/api/admin/leads/import";
 const suppressionsEndpoint = "/api/admin/suppressions";
 const automationEndpoint = "/api/admin/automation";
+const messagesEndpoint = "/api/admin/messages";
+const discoveryEndpoint = "/api/admin/discovery";
+const enrichmentEndpoint = "/api/admin/enrichment";
 
 const statuses = ["New", "Replied", "Preview Sent", "Won", "Archived"];
 const crmStatuses = ["Discovered", "Verified", "Qualified", "Contacted", "In Discussion", "Converted", "Rejected", "Cold", "Opted Out"];
@@ -40,10 +43,14 @@ const tabButtons = document.querySelectorAll(".tab-btn");
 const tabPanels = {
   inquiries: document.querySelector("#tab-inquiries"),
   leads: document.querySelector("#tab-leads"),
+  conversations: document.querySelector("#tab-conversations"),
+  discovery: document.querySelector("#tab-discovery"),
   suppressions: document.querySelector("#tab-suppressions"),
   automation: document.querySelector("#tab-automation")
 };
 let crmLoaded = false;
+let conversationsLoaded = false;
+let discoveryLoaded = false;
 let suppressionsLoaded = false;
 let automationLoaded = false;
 
@@ -53,6 +60,8 @@ for (const btn of tabButtons) {
     for (const b of tabButtons) b.setAttribute("aria-pressed", String(b === btn));
     for (const [name, panel] of Object.entries(tabPanels)) panel.hidden = name !== target;
     if (target === "leads" && !crmLoaded) loadCrmLeads();
+    if (target === "conversations" && !conversationsLoaded) loadConversations();
+    if (target === "discovery" && !discoveryLoaded) loadDiscoveryAndEnrichment();
     if (target === "suppressions" && !suppressionsLoaded) loadSuppressions();
     if (target === "automation" && !automationLoaded) loadAutomation();
   });
@@ -486,6 +495,250 @@ suppForm.addEventListener("submit", async event => {
   }
 });
 
+/* ---------- Conversations & Drafts ---------- */
+const messagesList = document.querySelector("#messages-list");
+const syncStatesList = document.querySelector("#sync-states-list");
+const convFeedback = document.querySelector("#conv-feedback");
+const convRefreshBtn = document.querySelector("#conv-refresh-btn");
+let convFilter = "all";
+let cachedMessages = [];
+
+for (const btn of document.querySelectorAll("[data-conv-filter]")) {
+  btn.addEventListener("click", () => {
+    convFilter = btn.dataset.convFilter;
+    for (const b of document.querySelectorAll("[data-conv-filter]")) {
+      b.setAttribute("aria-pressed", String(b === btn));
+    }
+    renderMessages();
+  });
+}
+
+function renderMessages() {
+  messagesList.replaceChildren();
+  const visible = convFilter === "all"
+    ? cachedMessages
+    : cachedMessages.filter(m => m.direction === convFilter);
+
+  if (!visible.length) {
+    messagesList.textContent = "No messages match this filter.";
+    return;
+  }
+
+  for (const m of visible) {
+    const card = document.createElement("article");
+    card.className = "card suppression-row";
+    const info = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = `[${m.direction}] ${m.subject || "(no subject)"}`;
+    const meta = document.createElement("p");
+    meta.className = "crm-reasons";
+    const leadLabel = m.lead_name ? `Lead: ${m.lead_name}` : `Match: ${m.match_status}`;
+    const classLabel = m.classification ? ` · Class: ${m.classification} (${m.classification_source || "n/a"})` : "";
+    const draftLabel = m.draft_status ? ` · Draft: ${m.draft_status}` : "";
+    meta.textContent = `${leadLabel}${classLabel}${draftLabel} · ${m.sender || m.recipient || ""}`;
+    const excerpt = document.createElement("p");
+    excerpt.className = "client-notes";
+    excerpt.textContent = m.body_excerpt || "";
+    info.append(title, meta, excerpt);
+    card.append(info);
+
+    if (m.direction === "outbound_draft") {
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      for (const [label, status] of [
+        ["Approve manual", "approved_manual"],
+        ["Needs review", "needs_review"],
+        ["Reject", "rejected"]
+      ]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = status === "approved_manual" ? "button primary" : "button secondary";
+        b.textContent = label;
+        b.disabled = m.draft_status === status;
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try {
+            await api(`${messagesEndpoint}/${m.id}`, {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ draft_status: status })
+            });
+            await loadConversations();
+          } catch (err) {
+            convFeedback.textContent = err.message;
+          }
+        });
+        actions.append(b);
+      }
+      card.append(actions);
+    }
+    messagesList.append(card);
+  }
+}
+
+async function loadConversations() {
+  convFeedback.textContent = "Loading conversations…";
+  try {
+    const data = await api(messagesEndpoint);
+    conversationsLoaded = true;
+    cachedMessages = data.messages || [];
+    const inboundCount = cachedMessages.filter(m => m.direction === "inbound").length;
+    const pendingDrafts = cachedMessages.filter(m => m.direction === "outbound_draft" && ["draft", "needs_review"].includes(m.draft_status)).length;
+    document.getElementById("conv-total").textContent = String(cachedMessages.length);
+    document.getElementById("conv-inbound").textContent = String(inboundCount);
+    document.getElementById("conv-pending-drafts").textContent = String(pendingDrafts);
+    document.getElementById("conv-ai-spend").textContent = `$${Number(data.aiSpend?.monthly_cost_usd || 0).toFixed(4)}`;
+
+    renderMessages();
+
+    syncStatesList.replaceChildren();
+    for (const s of data.syncStates || []) {
+      const row = document.createElement("article");
+      row.className = "card suppression-row";
+      const txt = document.createElement("span");
+      txt.textContent = `${s.mailbox_id}: ${s.sync_status} · cursor=${s.history_cursor || "none"} · last=${s.last_sync_at || "never"}${s.last_error ? " · error: " + s.last_error : ""}`;
+      row.append(txt);
+      syncStatesList.append(row);
+    }
+    if (!data.syncStates?.length) syncStatesList.textContent = "No mailbox sync state recorded.";
+    convFeedback.textContent = `${cachedMessages.length} message(s) loaded.`;
+  } catch (err) {
+    convFeedback.textContent = `Could not load conversations: ${err.message}`;
+  }
+}
+if (convRefreshBtn) convRefreshBtn.addEventListener("click", loadConversations);
+
+/* ---------- Discovery & Enrichment ---------- */
+const enrichmentList = document.querySelector("#enrichment-list");
+const discoveryRunsList = document.querySelector("#discovery-runs-list");
+const discoveryProvList = document.querySelector("#discovery-provenance-list");
+const discFeedback = document.querySelector("#disc-feedback");
+const discRefreshBtn = document.querySelector("#disc-refresh-btn");
+
+async function loadDiscoveryAndEnrichment() {
+  discFeedback.textContent = "Loading discovery & enrichment…";
+  try {
+    const [discData, enrichData] = await Promise.all([
+      api(discoveryEndpoint),
+      api(enrichmentEndpoint)
+    ]);
+    discoveryLoaded = true;
+    const runs = discData.runs || [];
+    const prov = discData.provenance || [];
+    const enrichRows = enrichData.results || [];
+    const enrichSum = enrichData.summary || {};
+
+    document.getElementById("disc-runs-count").textContent = String(runs.length);
+    document.getElementById("disc-prov-count").textContent = String(prov.length);
+    document.getElementById("enrich-pending-count").textContent = String(enrichSum.pending || 0);
+    document.getElementById("enrich-total-count").textContent = String(enrichSum.total || 0);
+
+    enrichmentList.replaceChildren();
+    for (const r of enrichRows) {
+      const card = document.createElement("article");
+      card.className = "card suppression-row";
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `${r.business_name} [${r.review_status}]`;
+      const meta = document.createElement("p");
+      meta.className = "crm-reasons";
+      const contactDesc = r.discovered_method ? `Found ${r.discovered_method}: ${r.discovered_value}` : "No new contact found";
+      meta.textContent = `Site: ${r.website_condition} (HTTP ${r.http_status ?? "n/a"}, ${r.reason}) · ${contactDesc}`;
+      info.append(title, meta);
+      if (r.final_url) {
+        const link = document.createElement("a");
+        link.textContent = r.final_url;
+        setLink(link, r.final_url);
+        info.append(link);
+      }
+      card.append(info);
+
+      if (r.review_status === "pending") {
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const acceptBtn = document.createElement("button");
+        acceptBtn.type = "button";
+        acceptBtn.className = "button primary";
+        acceptBtn.textContent = r.discovered_method ? "Accept contact" : "Confirm finding";
+        acceptBtn.addEventListener("click", async () => {
+          acceptBtn.disabled = true;
+          try {
+            await api(`${enrichmentEndpoint}/${r.id}`, {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ review_status: "accepted" })
+            });
+            crmLoaded = false;
+            await loadDiscoveryAndEnrichment();
+          } catch (err) {
+            discFeedback.textContent = err.message;
+            acceptBtn.disabled = false;
+          }
+        });
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "button secondary";
+        dismissBtn.textContent = "Dismiss";
+        dismissBtn.addEventListener("click", async () => {
+          dismissBtn.disabled = true;
+          try {
+            await api(`${enrichmentEndpoint}/${r.id}`, {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ review_status: "dismissed" })
+            });
+            await loadDiscoveryAndEnrichment();
+          } catch (err) {
+            discFeedback.textContent = err.message;
+            dismissBtn.disabled = false;
+          }
+        });
+        actions.append(acceptBtn, dismissBtn);
+        card.append(actions);
+      }
+      enrichmentList.append(card);
+    }
+    if (!enrichRows.length) enrichmentList.textContent = "No enrichment results recorded yet.";
+
+    discoveryRunsList.replaceChildren();
+    for (const run of runs) {
+      const row = document.createElement("article");
+      row.className = "card suppression-row";
+      const txt = document.createElement("span");
+      txt.textContent = `[${run.status}] ${run.source_name}: fetched=${run.fetched_count}, qualified=${run.qualified_count}, imported=${run.imported_count}, dup=${run.duplicate_count}, excluded=${run.excluded_count}`;
+      row.append(txt);
+      discoveryRunsList.append(row);
+    }
+    if (!runs.length) discoveryRunsList.textContent = "No discovery runs recorded.";
+
+    discoveryProvList.replaceChildren();
+    for (const p of prov) {
+      const row = document.createElement("article");
+      row.className = "card suppression-row";
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `${p.business_name || "Lead #" + p.lead_id} (${p.source_name})`;
+      const meta = document.createElement("p");
+      meta.className = "crm-reasons";
+      meta.textContent = `Record: ${p.source_record_id || "n/a"} · Use: ${p.permitted_use} · Eligible: ${p.outreach_eligible ? "yes" : "no"}`;
+      info.append(title, meta);
+      if (p.evidence_url) {
+        const link = document.createElement("a");
+        link.textContent = "Evidence ↗";
+        setLink(link, p.evidence_url);
+        info.append(link);
+      }
+      row.append(info);
+      discoveryProvList.append(row);
+    }
+    if (!prov.length) discoveryProvList.textContent = "No provenance records.";
+    discFeedback.textContent = `Loaded ${enrichRows.length} enrichment result(s) and ${runs.length} discovery run(s).`;
+  } catch (err) {
+    discFeedback.textContent = `Could not load discovery & enrichment: ${err.message}`;
+  }
+}
+if (discRefreshBtn) discRefreshBtn.addEventListener("click", loadDiscoveryAndEnrichment);
+
 /* ---------- Automation & Notifications ---------- */
 const autoForm = document.querySelector("#automation-settings-form");
 const autoStatus = document.querySelector("#automation-status");
@@ -493,6 +746,8 @@ const autoRunBtn = document.querySelector("#auto-run-btn");
 const autoTestNotifyBtn = document.querySelector("#auto-test-notify-btn");
 const notificationsList = document.querySelector("#notifications-list");
 const actionsList = document.querySelector("#actions-list");
+const alertsList = document.querySelector("#operational-alerts-list");
+const autoAiLogsList = document.querySelector("#auto-ai-logs-list");
 
 async function loadAutomation() {
   autoStatus.textContent = "Loading…";
@@ -500,14 +755,58 @@ async function loadAutomation() {
     const data = await api(automationEndpoint);
     automationLoaded = true;
     const st = data.state || {};
+    const aiMonthly = data.aiUsage?.monthly || { calls: 0, cost_usd: 0, budget_usd: Number(st.ai_monthly_budget_usd || 5) };
     document.getElementById("auto-mode-val").textContent = st.mode || "dry_run";
     document.getElementById("auto-cap-val").textContent = `${st.daily_used || 0}/${st.daily_cap || 10}`;
     document.getElementById("auto-last-status").textContent = st.last_run_status || "idle";
     document.getElementById("auto-last-at").textContent = st.last_run_at ? st.last_run_at.slice(0, 19).replace("T", " ") : "never";
+    document.getElementById("auto-worker-status").textContent = st.automation_worker_last_status || "idle";
+    document.getElementById("auto-worker-at").textContent = st.automation_worker_last_run_at ? st.automation_worker_last_run_at.slice(0, 19).replace("T", " ") : "never";
+    document.getElementById("auto-ai-budget-val").textContent = `$${Number(aiMonthly.cost_usd || 0).toFixed(4)} / $${Number(aiMonthly.budget_usd || 5).toFixed(2)}`;
+    document.getElementById("auto-live-send-val").textContent = "DISABLED";
+
     autoForm.elements.mode.value = st.mode || "dry_run";
     autoForm.elements.daily_cap.value = st.daily_cap || "10";
-    if (autoForm.elements.owner_notifications_enabled) {
-      autoForm.elements.owner_notifications_enabled.checked = st.owner_notifications_enabled !== "false";
+    if (autoForm.elements.enrichment_daily_limit) autoForm.elements.enrichment_daily_limit.value = st.enrichment_daily_limit || "10";
+    if (autoForm.elements.ai_model_id) autoForm.elements.ai_model_id.value = st.ai_model_id || "gemini-2.5-flash";
+    if (autoForm.elements.ai_monthly_budget_usd) autoForm.elements.ai_monthly_budget_usd.value = st.ai_monthly_budget_usd || "5.00";
+    if (autoForm.elements.owner_notifications_enabled) autoForm.elements.owner_notifications_enabled.checked = st.owner_notifications_enabled === "true";
+    if (autoForm.elements.discovery_enabled) autoForm.elements.discovery_enabled.checked = st.discovery_enabled === "true";
+    if (autoForm.elements.enrichment_enabled) autoForm.elements.enrichment_enabled.checked = st.enrichment_enabled === "true";
+    if (autoForm.elements.gmail_sync_enabled) autoForm.elements.gmail_sync_enabled.checked = st.gmail_sync_enabled === "true";
+    if (autoForm.elements.ai_enabled) autoForm.elements.ai_enabled.checked = st.ai_enabled === "true";
+
+    if (alertsList) {
+      alertsList.replaceChildren();
+      const alerts = data.operationalAlerts || {};
+      const items = [];
+      if (alerts.pending_drafts > 0) items.push(`Pending draft reviews: ${alerts.pending_drafts}`);
+      if (alerts.pending_enrichments > 0) items.push(`Pending enrichment reviews: ${alerts.pending_enrichments}`);
+      if (alerts.failed_or_held_notifications > 0) items.push(`Failed/ambiguous/held notifications: ${alerts.failed_or_held_notifications}`);
+      for (const se of alerts.sync_errors || []) {
+        items.push(`Mailbox ${se.mailbox_id}: ${se.sync_status} (${se.last_error || "check credentials"})`);
+      }
+      for (const mr of alerts.migration_reviews || []) {
+        items.push(`Unresolved migration review (${mr.kind}): ${mr.cnt}`);
+      }
+      for (const msg of items) {
+        const row = document.createElement("article");
+        row.className = "card suppression-row";
+        row.textContent = msg;
+        alertsList.append(row);
+      }
+      if (!items.length) alertsList.textContent = "No operational alerts or pending actions.";
+    }
+
+    if (autoAiLogsList) {
+      autoAiLogsList.replaceChildren();
+      for (const log of data.aiUsage?.logs || []) {
+        const row = document.createElement("article");
+        row.className = "card suppression-row";
+        row.textContent = `[${log.status}] ${log.task_type} (${log.model_id}): in=${log.input_tokens}, out=${log.output_tokens}, $${Number(log.estimated_cost_usd || 0).toFixed(5)}${log.error_code ? " · " + log.error_code : ""}`;
+        autoAiLogsList.append(row);
+      }
+      if (!data.aiUsage?.logs?.length) autoAiLogsList.textContent = "No AI usage logs recorded.";
     }
 
     notificationsList.replaceChildren();
@@ -547,7 +846,14 @@ autoForm.addEventListener("submit", async event => {
       body: JSON.stringify({
         mode: autoForm.elements.mode.value,
         daily_cap: Number(autoForm.elements.daily_cap.value),
-        owner_notifications_enabled: Boolean(autoForm.elements.owner_notifications_enabled?.checked)
+        enrichment_daily_limit: Number(autoForm.elements.enrichment_daily_limit?.value || 10),
+        ai_model_id: autoForm.elements.ai_model_id?.value || "gemini-2.5-flash",
+        ai_monthly_budget_usd: Number(autoForm.elements.ai_monthly_budget_usd?.value || 5),
+        owner_notifications_enabled: Boolean(autoForm.elements.owner_notifications_enabled?.checked),
+        discovery_enabled: Boolean(autoForm.elements.discovery_enabled?.checked),
+        enrichment_enabled: Boolean(autoForm.elements.enrichment_enabled?.checked),
+        gmail_sync_enabled: Boolean(autoForm.elements.gmail_sync_enabled?.checked),
+        ai_enabled: Boolean(autoForm.elements.ai_enabled?.checked)
       })
     });
     autoStatus.textContent = "Settings saved.";

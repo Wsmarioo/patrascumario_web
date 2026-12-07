@@ -6,44 +6,125 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const browser=process.env.CHROMIUM_BIN || "chromium";
-const dir=mkdtempSync(join(tmpdir(),"studio-dashboard-"));
-const script=readFileSync("public/dashboard_script.js","utf8");
-const html=readFileSync("public/_admin/dashboard.html","utf8")
-  .replace(/<link[^>]*>/g,"").replace(/<script defer[^]*?<\/script>/,"").replace(/src="\/assets\/pm_logo.webp"/,"");
+const browser = process.env.CHROMIUM_BIN || "chromium";
+const dir = mkdtempSync(join(tmpdir(), "studio-dashboard-"));
+const script = readFileSync("public/dashboard_script.js", "utf8");
+const html = readFileSync("public/_admin/dashboard.html", "utf8")
+  .replace(/<link[^>]*>/g, "").replace(/<script defer[^]*?<\/script>/, "").replace(/src="\/assets\/pm_logo.webp"/, "");
+
 function exercise() {
-  const rows=Array.from({length:125},(_,id)=>({id:id+1,business_name:"Shop "+id,created_at:"2026-01-01",
-    status:"New",qualification_reasons:"[]",contact_method:"Email",contact_value:"one@example.test",notes:""}));
-  globalThis.fetch=async input=>{
-    const url=new URL(input,"https://fixture.test");
-    const start=Number(url.searchParams.get("offset"));
-    const filtered=rows.filter(row=>row.business_name.includes(url.searchParams.get("q")||""));
-    const page=filtered.slice(start,start+100);
-    return Response.json({leads:page,inquiries:page,total:filtered.length,
-      counts:{total:125,new:125,progress:0,won:0,qualified:0,eligible:0,contacted:0,converted:0}});
+  const rows = Array.from({ length: 125 }, (_, id) => ({
+    id: id + 1, business_name: "Shop " + id, created_at: "2026-01-01",
+    status: "New", qualification_reasons: "[]", contact_method: "Email", contact_value: "one@example.test", notes: ""
+  }));
+  const messages = [
+    { id: 1, direction: "inbound", subject: "Re: Website", lead_name: "Shop 1", match_status: "matched", classification: "interested", classification_source: "deterministic", sender: "owner@shop1.test", body_excerpt: "Yes send preview" },
+    { id: 2, direction: "outbound_draft", subject: "Preview idea", lead_name: "Shop 2", match_status: "matched", draft_status: "draft", recipient: "owner@shop2.test", body_excerpt: "Would a quick preview help?" }
+  ];
+  const enrichmentRows = [
+    { id: 10, business_name: "Shop 1", website_condition: "adequate", http_status: 200, reason: "verified_ok", final_url: "https://shop1.test", discovered_method: "Email", discovered_value: "found@shop1.test", review_status: "pending" }
+  ];
+  const autoState = {
+    mode: "dry_run", daily_cap: "10", daily_used: "2", last_run_status: "ok:2 (cron)", last_run_at: "2026-12-07T20:00:00Z",
+    automation_worker_last_status: "sync:disabled:ingested=0", automation_worker_last_run_at: "2026-12-07T20:05:00Z",
+    enrichment_daily_limit: "10", ai_model_id: "gemini-2.5-flash", ai_monthly_budget_usd: "5.00",
+    owner_notifications_enabled: "false", discovery_enabled: "false", enrichment_enabled: "false", gmail_sync_enabled: "false", ai_enabled: "false"
   };
-  window.onload=async()=>{
-    const wait=()=>new Promise(resolve=>setTimeout(resolve,30));
-    const el=id=>document.getElementById(id);
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input, "https://fixture.test");
+    const method = init.method || "GET";
+    if (url.pathname === "/api/admin/messages") {
+      return Response.json({ messages, syncStates: [{ mailbox_id: "default_gmail", sync_status: "idle", history_cursor: "100", last_sync_at: "2026-12-07T20:00:00Z", last_error: "" }], aiSpend: { calls: 1, monthly_cost_usd: 0.0012 } });
+    }
+    if (url.pathname === "/api/admin/messages/2" && method === "PATCH") {
+      messages[1].draft_status = "approved_manual";
+      return Response.json({ message: messages[1] });
+    }
+    if (url.pathname === "/api/admin/discovery") {
+      return Response.json({
+        runs: [{ id: 1, source_name: "curated_fixture", status: "completed", fetched_count: 5, qualified_count: 3, imported_count: 3, duplicate_count: 1, excluded_count: 1 }],
+        provenance: [{ id: 1, lead_id: 1, business_name: "Shop 1", source_name: "curated_fixture", source_record_id: "rec_1", permitted_use: "manual_review", outreach_eligible: 0, evidence_url: "https://shop1.test" }]
+      });
+    }
+    if (url.pathname === "/api/admin/enrichment") {
+      return Response.json({ results: enrichmentRows, summary: { total: 1, pending: enrichmentRows.filter(r => r.review_status === "pending").length } });
+    }
+    if (url.pathname === "/api/admin/enrichment/10" && method === "PATCH") {
+      enrichmentRows[0].review_status = "accepted";
+      return Response.json({ result: enrichmentRows[0] });
+    }
+    if (url.pathname === "/api/admin/automation" && method === "GET") {
+      return Response.json({
+        state: autoState, notifications: [], actions: [],
+        aiUsage: { monthly: { calls: 1, cost_usd: 0.0012, budget_usd: Number(autoState.ai_monthly_budget_usd) }, logs: [{ status: "completed", task_type: "draft_outreach", model_id: "gemini-2.5-flash", input_tokens: 120, output_tokens: 60, estimated_cost_usd: 0.0012 }] },
+        operationalAlerts: { pending_drafts: 1, pending_enrichments: 1, failed_or_held_notifications: 0, sync_errors: [], migration_reviews: [] }
+      });
+    }
+    if (url.pathname === "/api/admin/automation" && method === "PATCH") {
+      const body = JSON.parse(init.body || "{}");
+      for (const [k, v] of Object.entries(body)) autoState[k] = String(v);
+      return Response.json({ state: autoState });
+    }
+    const start = Number(url.searchParams.get("offset"));
+    const filtered = rows.filter(row => row.business_name.includes(url.searchParams.get("q") || ""));
+    const page = filtered.slice(start, start + 100);
+    return Response.json({
+      leads: page, inquiries: page, total: filtered.length,
+      counts: { total: 125, new: 125, progress: 0, won: 0, qualified: 0, eligible: 0, contacted: 0, converted: 0 }
+    });
+  };
+
+  window.onload = async () => {
+    const wait = () => new Promise(resolve => setTimeout(resolve, 40));
+    const el = id => document.getElementById(id);
     await wait();
-    if(el("total").textContent!=="125") return;
-    el("inquiry-next").click();await wait();
-    if(el("inquiries").children.length!==25 || !el("inquiry-next").disabled) return;
-    el("search").value="Shop 124";el("search").dispatchEvent(new Event("input"));await wait();
-    if(el("inquiries").children.length!==1) return;
-    document.querySelector("[data-tab=leads]").click();await wait();
-    el("crm-next").click();await wait();
-    if(el("crm-leads").children.length!==25) return;
-    el("crm-prev").click();await wait();
-    if(el("crm-leads").children.length===100) document.body.dataset.audit="passed";
+    if (el("total").textContent !== "125") return;
+    el("inquiry-next").click(); await wait();
+    if (el("inquiries").children.length !== 25 || !el("inquiry-next").disabled) return;
+    el("search").value = "Shop 124"; el("search").dispatchEvent(new Event("input")); await wait();
+    if (el("inquiries").children.length !== 1) return;
+
+    document.querySelector("[data-tab=leads]").click(); await wait();
+    el("crm-next").click(); await wait();
+    if (el("crm-leads").children.length !== 25) return;
+    el("crm-prev").click(); await wait();
+    if (el("crm-leads").children.length !== 100) return;
+
+    // Exercise Conversations & Draft review
+    document.querySelector("[data-tab=conversations]").click(); await wait();
+    if (el("conv-total").textContent !== "2" || el("conv-pending-drafts").textContent !== "1") return;
+    const approveBtn = [...el("messages-list").querySelectorAll("button")].find(b => b.textContent === "Approve manual");
+    if (!approveBtn) return;
+    approveBtn.click(); await wait();
+    if (el("conv-pending-drafts").textContent !== "0") return;
+
+    // Exercise Discovery & Enrichment review
+    document.querySelector("[data-tab=discovery]").click(); await wait();
+    if (el("enrich-pending-count").textContent !== "1" || el("disc-runs-count").textContent !== "1") return;
+    const acceptEnrichBtn = [...el("enrichment-list").querySelectorAll("button")].find(b => b.textContent === "Accept contact");
+    if (!acceptEnrichBtn) return;
+    acceptEnrichBtn.click(); await wait();
+    if (el("enrich-pending-count").textContent !== "0") return;
+
+    // Exercise Automation controls & status
+    document.querySelector("[data-tab=automation]").click(); await wait();
+    if (el("auto-live-send-val").textContent !== "DISABLED") return;
+    const autoForm = el("automation-settings-form");
+    autoForm.elements.enrichment_enabled.checked = true;
+    autoForm.dispatchEvent(new Event("submit")); await wait();
+    if (autoState.enrichment_enabled !== "true") return;
+
+    document.body.dataset.audit = "passed";
   };
 }
+
 try {
-  const file=join(dir,"dashboard.html");
-  writeFileSync(file,html.replace("</body>",()=>'<script>('+exercise.toString()+')()</script><script>'+script+'</script></body>'));
-  const dom=execFileSync(browser,["--headless","--disable-gpu","--disable-background-networking","--no-sandbox",
-    "--host-resolver-rules=MAP * ~NOTFOUND","--user-data-dir="+join(dir,"profile"),"--virtual-time-budget=3000",
-    "--dump-dom",pathToFileURL(file).href],{maxBuffer:12_000_000,encoding:"utf8",timeout:30000});
-  assert.match(dom.slice(0,2000),/data-audit="passed"/);
-  console.log("Dashboard pagination, totals and search passed in Chromium.");
-} finally { rmSync(dir,{recursive:true,force:true}); }
+  const file = join(dir, "dashboard.html");
+  writeFileSync(file, html.replace("</body>", () => "<script>(" + exercise.toString() + ")()</script><script>" + script + "</script></body>"));
+  const dom = execFileSync(browser, ["--headless", "--disable-gpu", "--disable-background-networking", "--no-sandbox",
+    "--host-resolver-rules=MAP * ~NOTFOUND", "--user-data-dir=" + join(dir, "profile"), "--virtual-time-budget=4000",
+    "--dump-dom", pathToFileURL(file).href], { maxBuffer: 12_000_000, encoding: "utf8", timeout: 30000 });
+  assert.match(dom.slice(0, 2000), /data-audit="passed"/);
+  console.log("Dashboard pagination, totals, conversations, discovery/enrichment, and automation controls passed in Chromium.");
+} finally { rmSync(dir, { recursive: true, force: true }); }

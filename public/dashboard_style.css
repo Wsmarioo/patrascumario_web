@@ -15,8 +15,11 @@
 #filters { display: flex; gap: 6px; flex-wrap: wrap; }
 #filters button,.copy { border: 1px solid var(--line); background: white; color: var(--ink); padding: 8px 11px; border-radius: 20px; font-size: .8rem; font-weight: 700; cursor: pointer; }
 #filters button[aria-pressed=true] { background: var(--action); color: white; }
-#admin-feedback,#crm-feedback,#suppression-feedback { margin-block: 12px; min-height: 1.7em; }
-#inquiries,#crm-leads,#suppressions-list { display: grid; gap: 12px; }
+#admin-feedback,#crm-feedback,#suppression-feedback,#conv-feedback,#disc-feedback { margin-block: 12px; min-height: 1.7em; }
+#inquiries,#crm-leads,#suppressions-list,#messages-list,#sync-states-list,#enrichment-list,#discovery-runs-list,#discovery-provenance-list,#operational-alerts-list,#auto-ai-logs-list { display: grid; gap: 12px; }
+.module-toggles { display: flex; flex-wrap: wrap; gap: 16px; padding-block: 4px; }
+#conv-filters button { border: 1px solid var(--line); background: white; color: var(--ink); padding: 8px 11px; border-radius: 20px; font-size: .8rem; font-weight: 700; cursor: pointer; }
+#conv-filters button[aria-pressed=true] { background: var(--action); color: white; }
 .lead-card { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr) minmax(0,1.25fr); gap: 24px; }
 .lead-card h2 { font-size: 1.3rem; text-wrap: wrap; }
 .lead-card p,.lead-card a { overflow-wrap: anywhere; }

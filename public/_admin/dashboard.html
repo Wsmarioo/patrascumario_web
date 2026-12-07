@@ -18,6 +18,8 @@
       <nav class="admin-tabs" aria-label="Dashboard sections">
         <button type="button" class="tab-btn" data-tab="inquiries" aria-pressed="true">Inquiries</button>
         <button type="button" class="tab-btn" data-tab="leads" aria-pressed="false">Leads (CRM)</button>
+        <button type="button" class="tab-btn" data-tab="conversations" aria-pressed="false">Conversations</button>
+        <button type="button" class="tab-btn" data-tab="discovery" aria-pressed="false">Discovery &amp; Enrichment</button>
         <button type="button" class="tab-btn" data-tab="suppressions" aria-pressed="false">Suppressions</button>
         <button type="button" class="tab-btn" data-tab="automation" aria-pressed="false">Automation</button>
       </nav>
@@ -145,6 +147,48 @@
       <div id="crm-leads"></div>
     </section>
 
+    <section id="tab-conversations" class="tab-panel" hidden>
+      <h1>Conversations &amp; Drafts</h1>
+      <dl class="summary">
+        <div class="card"><dt>Messages</dt><dd id="conv-total">—</dd></div>
+        <div class="card"><dt>Inbound replies</dt><dd id="conv-inbound">—</dd></div>
+        <div class="card"><dt>Pending drafts</dt><dd id="conv-pending-drafts">—</dd></div>
+        <div class="card"><dt>AI spend (month)</dt><dd id="conv-ai-spend">—</dd></div>
+      </dl>
+      <div class="toolbar">
+        <div id="conv-filters" role="group" aria-label="Filter messages">
+          <button type="button" data-conv-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-conv-filter="inbound" aria-pressed="false">Inbound</button>
+          <button type="button" data-conv-filter="outbound_draft" aria-pressed="false">Drafts</button>
+        </div>
+        <button type="button" id="conv-refresh-btn" class="button secondary">Refresh</button>
+      </div>
+      <p id="conv-feedback" role="status">Open Conversations tab to load.</p>
+      <div id="messages-list"></div>
+      <h2>Mailbox Sync Status</h2>
+      <div id="sync-states-list"></div>
+    </section>
+
+    <section id="tab-discovery" class="tab-panel" hidden>
+      <h1>Discovery &amp; Enrichment</h1>
+      <dl class="summary">
+        <div class="card"><dt>Discovery runs</dt><dd id="disc-runs-count">—</dd></div>
+        <div class="card"><dt>Provenance records</dt><dd id="disc-prov-count">—</dd></div>
+        <div class="card"><dt>Pending enrichment</dt><dd id="enrich-pending-count">—</dd></div>
+        <div class="card"><dt>Total enriched</dt><dd id="enrich-total-count">—</dd></div>
+      </dl>
+      <div class="toolbar">
+        <h2>Enrichment Review Queue</h2>
+        <button type="button" id="disc-refresh-btn" class="button secondary">Refresh</button>
+      </div>
+      <p id="disc-feedback" role="status">Open Discovery &amp; Enrichment tab to load.</p>
+      <div id="enrichment-list"></div>
+      <h2>Discovery Runs</h2>
+      <div id="discovery-runs-list"></div>
+      <h2>Source Provenance</h2>
+      <div id="discovery-provenance-list"></div>
+    </section>
+
     <section id="tab-suppressions" class="tab-panel" hidden>
       <h1>Contact Suppressions</h1>
       <form id="add-suppression-form" class="card crm-form">
@@ -181,8 +225,12 @@
       <dl class="summary">
         <div class="card"><dt>Mode</dt><dd id="auto-mode-val">—</dd></div>
         <div class="card"><dt>Daily usage</dt><dd id="auto-cap-val">—</dd></div>
-        <div class="card"><dt>Last run</dt><dd id="auto-last-status">—</dd></div>
-        <div class="card"><dt>Last run UTC</dt><dd id="auto-last-at">—</dd></div>
+        <div class="card"><dt>Studio Worker</dt><dd id="auto-last-status">—</dd></div>
+        <div class="card"><dt>Studio run UTC</dt><dd id="auto-last-at">—</dd></div>
+        <div class="card"><dt>Automation Worker</dt><dd id="auto-worker-status">—</dd></div>
+        <div class="card"><dt>Automation UTC</dt><dd id="auto-worker-at">—</dd></div>
+        <div class="card"><dt>AI budget (month)</dt><dd id="auto-ai-budget-val">—</dd></div>
+        <div class="card"><dt>Live email send</dt><dd id="auto-live-send-val">DISABLED</dd></div>
       </dl>
       <form id="automation-settings-form" class="card crm-form">
         <label>Mode
@@ -192,7 +240,16 @@
           </select>
         </label>
         <label>Daily cap (1–100) <input name="daily_cap" type="number" min="1" max="100" required></label>
-        <label class="inline-check full"><input type="checkbox" name="owner_notifications_enabled"> Owner notifications enabled</label>
+        <label>Enrichment daily limit (1–50) <input name="enrichment_daily_limit" type="number" min="1" max="50" value="10" required></label>
+        <label>AI model ID <input name="ai_model_id" maxlength="64" value="gemini-2.5-flash" required></label>
+        <label>AI monthly budget (USD) <input name="ai_monthly_budget_usd" type="number" min="0" max="100" step="0.25" value="5.00" required></label>
+        <div class="full module-toggles">
+          <label class="inline-check"><input type="checkbox" name="owner_notifications_enabled"> Owner notifications</label>
+          <label class="inline-check"><input type="checkbox" name="discovery_enabled"> Discovery</label>
+          <label class="inline-check"><input type="checkbox" name="enrichment_enabled"> Enrichment</label>
+          <label class="inline-check"><input type="checkbox" name="gmail_sync_enabled"> Gmail sync (read-only)</label>
+          <label class="inline-check"><input type="checkbox" name="ai_enabled"> Runtime AI</label>
+        </div>
         <div class="actions full">
           <button type="submit" class="button primary">Save settings</button>
           <button type="button" id="auto-run-btn" class="button secondary">Run dry-run batch</button>
@@ -200,6 +257,10 @@
           <span id="automation-status" role="status"></span>
         </div>
       </form>
+      <h2>Operational Alerts &amp; Pending Actions</h2>
+      <div id="operational-alerts-list"></div>
+      <h2>AI Usage Logs</h2>
+      <div id="auto-ai-logs-list"></div>
       <h2>Recent notifications</h2>
       <div id="notifications-list"></div>
       <h2>Recent automation actions</h2>
