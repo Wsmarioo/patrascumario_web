@@ -5,7 +5,9 @@ import test from "node:test";
 import worker from "../src/worker.js";
 import { regions, resolveRegion } from "../src/regions.js";
 import { validateInquiry } from "../src/inquiries.js";
-import { canAccessAdmin } from "../src/access.js";
+import { canAccessAdmin, hasSameOrigin } from "../src/access.js";
+import { scoreLead, isExcludedCity, parseCsv, validateLeadInput } from "../src/crm.js";
+import { buildNotificationSummary, notifyEvent, retryFailedNotifications } from "../src/notifications.js";
 
 const template = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 const fixture = { business: "Studio test inquiry", link: "https://maps.google.com/?q=test",
@@ -87,6 +89,78 @@ test("admin verifies signed Access tokens from the assertion header or authoriza
     assert.equal(await verify(cookie(token(claims))), false, JSON.stringify(claims));
   }
   assert.equal(await verify(cookie(valid.slice(0, valid.lastIndexOf(".") + 1) + "AAAA")), false);
+  assert.equal(await canAccessAdmin(new Request("https://studio.workers.dev/admin", { headers: cookie(valid) }), {
+    CF_ACCESS_ISSUER: issuer, CF_ACCESS_AUD: "studio"
+  }), false);
+  assert.equal(await verify(cookie(token({ nbf: "invalid" }))), false);
+});
+
+test("CSRF protection blocks cross-origin and cookie-only mutations", async () => {
+  const localEnv = { LOCAL_DEV: "true", REQUIRE_CF_ACCESS: "false" };
+  assert.equal(hasSameOrigin(new Request("http://127.0.0.1/api/admin/inquiries/1", {
+    method: "PATCH", headers: { Cookie: "CF_Authorization=abc", Origin: "https://evil.example" }
+  })), false);
+  assert.equal(hasSameOrigin(new Request("http://127.0.0.1/api/admin/inquiries/1", {
+    method: "DELETE", headers: { Cookie: "CF_Authorization=abc", "Sec-Fetch-Site": "cross-site", Origin: "http://127.0.0.1" }
+  })), false);
+  assert.equal(hasSameOrigin(new Request("http://127.0.0.1/api/admin/inquiries/1", {
+    method: "PATCH", headers: { Cookie: "CF_Authorization=abc" }
+  })), false);
+  assert.equal(hasSameOrigin(new Request("http://127.0.0.1/api/admin/inquiries/1", {
+    method: "PATCH", headers: { Cookie: "CF_Authorization=abc", Origin: "http://127.0.0.1", "Sec-Fetch-Site": "same-origin" }
+  })), true);
+
+  const csrfRes = await worker.fetch(new Request("http://127.0.0.1/api/admin/inquiries/1", {
+    method: "PATCH",
+    headers: { "content-type": "application/json", Cookie: "CF_Authorization=abc", Origin: "https://evil.example" },
+    body: JSON.stringify({ status: "Won", admin_notes: "" })
+  }), localEnv, {});
+  assert.equal(csrfRes.status, 403);
+});
+
+test("malformed percent-encoded paths return 400 instead of 503", async () => {
+  const res = await worker.fetch(new Request("https://studio.test/%E0%A4%A"), {}, {});
+  assert.equal(res.status, 400);
+});
+
+test("inquiry submission enforces rate limits per client IP", async () => {
+  const counts = new Map();
+  const mockDb = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              if (sql.includes("INSERT INTO rate_limits")) {
+                const [key, expiresAt, nowSec] = args;
+                const prev = counts.get(key);
+                const next = !prev || prev.expires_at <= nowSec
+                  ? { count: 1, expires_at: expiresAt }
+                  : { count: prev.count + 1, expires_at: prev.expires_at };
+                counts.set(key, next);
+                return next;
+              }
+              return null;
+            },
+            async run() {
+              return { meta: { changes: 1 } };
+            }
+          };
+        }
+      };
+    }
+  };
+  const env = { DB: mockDb, INQUIRY_RATE_LIMIT: "2" };
+  const makeReq = () => new Request("https://studio.test/api/inquiries", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+    body: JSON.stringify(fixture)
+  });
+  assert.equal((await worker.fetch(makeReq(), env, {})).status, 201);
+  assert.equal((await worker.fetch(makeReq(), env, {})).status, 201);
+  const blocked = await worker.fetch(makeReq(), env, {});
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
 });
 
 test("source files are valid UTF-8 without a BOM", () => {
@@ -136,5 +210,215 @@ test("D1 create, list, patch and delete round trip", { skip: !studio }, async ()
     assert.equal(updated.admin_notes, "Verified");
   } finally {
     assert.equal((await request(endpoint + "/" + lead.id, "DELETE")).status, 200);
+  }
+});
+
+test("CRM scoring, Ploiești exclusion, and CSV parsing", () => {
+  assert.equal(isExcludedCity("Ploiești"), true);
+  assert.equal(isExcludedCity("ploiesti"), true);
+  assert.equal(isExcludedCity("București"), false);
+
+  const high = scoreLead({ websiteCondition: "none", rating: 4.7, reviewsCount: 42, contactValue: "a@b.com", niche: "barber" });
+  assert.equal(high.score, 75);
+  assert.deepEqual(high.reasons, ["NO_WEBSITE", "ESTABLISHED_BUSINESS", "VERIFIED_CONTACT", "PRIORITY_NICHE"]);
+
+  const parsed = parseCsv('business_name,city,notes\n"Alpha, Barber",London,"Has ""quotes"""\n');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].business_name, "Alpha, Barber");
+  assert.equal(parsed[0].notes, 'Has "quotes"');
+
+  assert.ok(validateLeadInput({ business_name: "Test", contact_method: "Email", contact_value: "USER@Example.COM" }).data.contact_value === "user@example.com");
+  assert.ok(validateLeadInput({ business_name: "Test", website_url: "javascript:alert(1)" }).error);
+});
+
+test("CRM leads, CSV import dedupe, and contact suppression round trip", { skip: !studio }, async () => {
+  const req = (path, method, data) => fetch(studio + path, {
+    method,
+    headers: data ? { "content-type": "application/json" } : undefined,
+    body: data ? JSON.stringify(data) : undefined
+  });
+
+  const createdIds = [];
+  try {
+    // 1. Create lead
+    const createRes = await req("/api/admin/leads", "POST", {
+      business_name: "Stillwell Synthetic Barbers",
+      city: "London",
+      country: "UK",
+      niche: "barber",
+      website_condition: "none",
+      contact_method: "Email",
+      contact_value: "stillwell@example.com"
+    });
+    assert.equal(createRes.status, 201);
+    const { lead } = await createRes.json();
+    createdIds.push(lead.id);
+    assert.equal(lead.outreach_eligible, 1);
+
+    // 2. CSV preview + commit with duplicate and Ploiești exclusion
+    const csv = [
+      "business_name,city,country,niche,website_condition,contact_method,contact_value,rating,reviews_count",
+      "Stillwell Synthetic Barbers,London,UK,barber,none,Email,stillwell@example.com,4.8,30",
+      "Rivet Synthetic Garage,Manchester,UK,auto_moto,broken,Email,rivet@example.com,4.5,20",
+      "Ploiesti Excluded Shop,Ploiești,RO,barber,none,Email,ploiesti@example.com,4.9,50",
+      "Bad Url Shop,London,UK,other,none,Email,not-an-email,,"
+    ].join("\n");
+
+    const preview = await (await req("/api/admin/leads/import", "POST", { csv, dryRun: true })).json();
+    assert.equal(preview.preview, true);
+    assert.equal(preview.valid, 2);
+    assert.equal(preview.duplicates, 1);
+    assert.equal(preview.invalid, 1);
+
+    const committed = await (await req("/api/admin/leads/import", "POST", { csv, dryRun: false })).json();
+    assert.equal(committed.inserted, 2);
+
+    const { leads } = await (await req("/api/admin/leads", "GET")).json();
+    const rivet = leads.find(l => l.business_name === "Rivet Synthetic Garage");
+    const ploiesti = leads.find(l => l.business_name === "Ploiesti Excluded Shop");
+    assert.ok(rivet && ploiesti);
+    createdIds.push(rivet.id, ploiesti.id);
+    assert.equal(rivet.qualification_score, 70);
+    assert.equal(rivet.outreach_eligible, 1);
+    assert.equal(ploiesti.status, "Rejected");
+    assert.equal(ploiesti.outreach_eligible, 0);
+
+    // 3. Suppression immediately marks matching lead Opted Out
+    const suppRes = await req("/api/admin/suppressions", "POST", {
+      channel: "Email", value: "rivet@example.com", reason: "opt_out"
+    });
+    assert.equal(suppRes.status, 201);
+    const { leads: afterSupp } = await (await req("/api/admin/leads?status=Opted+Out", "GET")).json();
+    const rivetAfter = afterSupp.find(l => l.id === rivet.id);
+    assert.ok(rivetAfter);
+    assert.equal(rivetAfter.outreach_eligible, 0);
+
+    const { suppressions } = await (await req("/api/admin/suppressions", "GET")).json();
+    const suppRow = suppressions.find(s => s.normalized_value === "rivet@example.com");
+    if (suppRow) await req(`/api/admin/suppressions/${suppRow.id}`, "DELETE");
+  } finally {
+    for (const id of createdIds) {
+      await req(`/api/admin/leads/${id}`, "DELETE");
+    }
+  }
+});
+
+test("notification abstraction deduplicates, mocks external webhook, and retries failures", async t => {
+  const rows = [];
+  const mockDb = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async run() {
+              if (sql.includes("INSERT OR IGNORE INTO notifications")) {
+                const [, , dedupeKey, eventType, summary] = args;
+                if (rows.some(r => r.dedupe_key === dedupeKey)) return { meta: { changes: 0 } };
+                rows.push({
+                  id: rows.length + 1, dedupe_key: dedupeKey, event_type: eventType,
+                  summary, channel: "pending", status: "pending", attempts: 0, last_error: ""
+                });
+                return { meta: { changes: 1 } };
+              }
+              if (sql.includes("SET channel = ?, status = ?, attempts = attempts + 1, updated_at")) {
+                const [channel, status, , dedupeKey] = args;
+                const row = rows.find(r => r.dedupe_key === dedupeKey);
+                if (row) Object.assign(row, { channel, status, attempts: row.attempts + 1 });
+                return { meta: { changes: 1 } };
+              }
+              if (sql.includes("SET status = 'failed'")) {
+                const [err, , dedupeKey] = args;
+                const row = rows.find(r => r.dedupe_key === dedupeKey);
+                if (row) Object.assign(row, { status: "failed", attempts: row.attempts + 1, last_error: err });
+                return { meta: { changes: 1 } };
+              }
+              if (sql.includes("SET channel = ?, status = ?, attempts = attempts + 1, last_error = ''")) {
+                const [channel, status, , id] = args;
+                const row = rows.find(r => r.id === id);
+                if (row) Object.assign(row, { channel, status, attempts: row.attempts + 1, last_error: "" });
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 0 } };
+            },
+            async all() {
+              return { results: rows.filter(r => r.status === "failed" && r.attempts < 3) };
+            }
+          };
+        }
+      };
+    }
+  };
+
+  let failNext = true;
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    if (failNext) {
+      failNext = false;
+      return new Response("upstream error", { status: 502 });
+    }
+    return new Response("ok", { status: 200 });
+  });
+
+  const env = { DB: mockDb, NOTIFY_WEBHOOK_URL: "https://hooks.example.test/studio" };
+  assert.ok(!buildNotificationSummary("inquiry_created", "Acme").includes("secret@"));
+
+  const first = await notifyEvent(env, { dedupeKey: "inq:1", eventType: "inquiry_created", label: "Acme" });
+  assert.equal(first.status, "failed");
+  const dup = await notifyEvent(env, { dedupeKey: "inq:1", eventType: "inquiry_created", label: "Acme" });
+  assert.equal(dup.status, "deduplicated");
+  assert.equal(fetchMock.mock.calls.length, 1);
+
+  const retry = await retryFailedNotifications(env, { limit: 5 });
+  assert.equal(retry.retried, 1);
+  assert.equal(retry.succeeded, 1);
+  assert.equal(rows[0].status, "sent");
+});
+
+test("automation dry-run batch enforces idempotency, pause mode, and test notifications", { skip: !studio }, async () => {
+  const req = (path, method, data) => fetch(studio + path, {
+    method,
+    headers: data ? { "content-type": "application/json" } : undefined,
+    body: data ? JSON.stringify(data) : undefined
+  });
+
+  const leadRes = await req("/api/admin/leads", "POST", {
+    business_name: "Automation DryRun Barber",
+    city: "London",
+    country: "UK",
+    niche: "barber",
+    website_condition: "none",
+    contact_method: "Email",
+    contact_value: "dryrun-barber@example.com",
+    status: "Qualified",
+    outreach_eligible: true
+  });
+  assert.equal(leadRes.status, 201);
+  const { lead } = await leadRes.json();
+
+  try {
+    const initial = await (await req("/api/admin/automation", "GET")).json();
+    assert.equal(initial.state.mode, "dry_run");
+
+    const run1 = await (await req("/api/admin/automation/run", "POST")).json();
+    assert.equal(run1.status, "ok");
+    assert.equal(run1.mode, "dry_run");
+    assert.ok(run1.processed >= 1);
+
+    // Second run same day must not duplicate the action for the same lead.
+    const run2 = await (await req("/api/admin/automation/run", "POST")).json();
+    assert.equal(run2.processed, 0);
+
+    // Pausing halts execution.
+    await req("/api/admin/automation", "PATCH", { mode: "paused", daily_cap: 5 });
+    const pausedRun = await (await req("/api/admin/automation/run", "POST")).json();
+    assert.equal(pausedRun.status, "paused");
+
+    // Test notification records cleanly in dry_run.
+    const notifyRes = await (await req("/api/admin/notifications/test", "POST", {
+      event_type: "reply_received", label: "Automation DryRun Barber"
+    })).json();
+    assert.equal(notifyRes.status, "dry_run");
+  } finally {
+    await req("/api/admin/automation", "PATCH", { mode: "dry_run", daily_cap: 10 });
+    await req(`/api/admin/leads/${lead.id}`, "DELETE");
   }
 });

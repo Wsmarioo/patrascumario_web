@@ -4,10 +4,20 @@ A zero-build Cloudflare Worker with four edge-rendered regions, D1 inquiry stora
 
 ## Local development and tests
 
-1. From the repository root, run `npx wrangler d1 migrations apply DB --local`.
-2. Run `npx wrangler dev --ip 127.0.0.1 --var LOCAL_DEV:true --var REQUIRE_CF_ACCESS:false`. Open the URL Wrangler prints. The dashboard is at `/admin`. These local-only flags let you inspect test leads without Access.
-3. Run `node --test tests/*.test.mjs` for the unit checks. To run the live integration checks too, set `STUDIO_TEST_URL` to the loopback address Wrangler printed, then rerun the same command. Integration checks create and delete synthetic leads in local D1.
-4. Use `node --check src/worker.js`, `node --check src/regions.js` and `node --check public/script.js` to check JavaScript syntax.
+1. From `_Studio_Site/`, install pinned dependencies with `npm ci`.
+2. Apply local D1 migrations (`0001_init.sql` through `0004_automation.sql`): `npm run db:migrate:local`.
+3. Start the local Worker: `npm run dev` (runs `wrangler dev --ip 127.0.0.1 --var LOCAL_DEV:true --var REQUIRE_CF_ACCESS:false`). Open the printed URL; `/admin` is the dashboard (Inquiries, Leads CRM, Suppressions, Automation).
+4. Run unit checks: `npm test`.
+5. Run syntax checks and full isolated local Worker + D1 integration tests (uses a temporary `--persist-to` directory and ephemeral port): `npm run check && npm run test:integration`.
+
+## Migrations and deployment order
+
+1. Database migrations in `migrations/`:
+   - `0001_init.sql`: `inquiries` table
+   - `0002_rate_limits.sql`: `rate_limits` table for IP-hashed inquiry rate limiting
+   - `0003_crm.sql`: `leads` and `suppressions` tables
+   - `0004_automation.sql`: `notifications`, `automation_state`, and `automation_actions` tables
+2. Before deploying new code to production via GitHub-to-Cloudflare Workers Builds (`main` branch, deploy command `npx wrangler deploy`), apply pending migrations to the remote D1 database in order: `npx wrangler d1 migrations apply DB --remote`.
 
 ## Production D1 and Worker
 
