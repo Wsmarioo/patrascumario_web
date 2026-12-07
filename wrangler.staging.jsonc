@@ -1,0 +1,26 @@
+{
+	"name": "patrascumario-web-staging",
+	"main": "src/worker.js",
+	"compatibility_date": "2026-12-01",
+	"preview_urls": false,
+	"triggers": { "crons": [] },
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"run_worker_first": true,
+		"html_handling": "none"
+	},
+	"vars": {
+		"REQUIRE_CF_ACCESS": "true",
+		"RUNTIME_ENV": "staging",
+		"ENABLE_PROVIDER_DELIVERY": "false"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "patrascumario_leads_staging",
+			"database_id": "REPLACE_WITH_STAGING_D1_DATABASE_ID",
+			"migrations_dir": "migrations"
+		}
+	]
+}
