@@ -1,0 +1,557 @@
+import { json, readJson } from "./inquiries.js";
+
+export const LEAD_STATUSES = new Set([
+  "Discovered", "Verified", "Qualified", "Contacted",
+  "In Discussion", "Converted", "Rejected", "Cold", "Opted Out"
+]);
+export const LEAD_NICHES = new Set(["barber", "auto_moto", "clinic_gym", "other"]);
+export const WEBSITE_CONDITIONS = new Set(["none", "broken", "poor_mobile", "adequate", "unknown"]);
+export const CONTACT_METHODS = new Set(["Email", "WhatsApp", "Facebook", "Phone"]);
+export const SUPPRESSION_CHANNELS = new Set(["Email", "WhatsApp", "Facebook", "Phone", "All"]);
+export const SUPPRESSION_REASONS = new Set(["opt_out", "bounce", "not_interested", "manual"]);
+
+function field(value, max) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function foldDiacritics(value) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[șş]/gi, "s")
+    .replace(/[țţ]/gi, "t")
+    .replace(/[ăâ]/gi, "a")
+    .replace(/[î]/gi, "i");
+}
+
+export function normalizeText(value) {
+  return foldDiacritics(String(value || "").trim().toLowerCase()).replace(/\s+/g, " ");
+}
+
+export function isExcludedCity(city) {
+  return normalizeText(city) === "ploiesti";
+}
+
+function safeWebUrl(value) {
+  const raw = field(value, 500);
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeContact(method, value) {
+  const raw = field(value, 500);
+  if (!raw) return "";
+  if (method === "Email") {
+    const email = raw.toLowerCase();
+    return email.length <= 254 && /^[^\s@?#&%]+@[^\s@?#&%]+\.[^\s@?#&%]+$/.test(email) ? email : null;
+  }
+  if (method === "WhatsApp" || method === "Phone") {
+    if (!/^\+?[\d\s().-]+$/.test(raw)) return null;
+    const digits = raw.replace(/\D/g, "");
+    return /^[1-9]\d{6,14}$/.test(digits) ? digits : null;
+  }
+  if (method === "Facebook") {
+    const url = safeWebUrl(raw);
+    if (!url) return null;
+    const host = new URL(url).hostname;
+    return /(^|\.)facebook\.com$|^fb\.me$/i.test(host) ? url : null;
+  }
+  return null;
+}
+
+export function computeNormalizedKey(businessName, city, country) {
+  return [normalizeText(businessName), normalizeText(city), normalizeText(country)]
+    .filter(Boolean)
+    .join("|");
+}
+
+export function scoreLead({ websiteCondition, rating, reviewsCount, contactValue, niche }) {
+  let score = 0;
+  const reasons = [];
+  if (websiteCondition === "none") {
+    score += 30;
+    reasons.push("NO_WEBSITE");
+  } else if (websiteCondition === "broken") {
+    score += 25;
+    reasons.push("BROKEN_WEBSITE");
+  } else if (websiteCondition === "poor_mobile") {
+    score += 15;
+    reasons.push("POOR_MOBILE");
+  } else if (websiteCondition === "adequate") {
+    reasons.push("ADEQUATE_WEBSITE");
+  }
+  if (typeof rating === "number" && rating >= 4 && typeof reviewsCount === "number" && reviewsCount >= 10) {
+    score += 20;
+    reasons.push("ESTABLISHED_BUSINESS");
+  }
+  if (contactValue) {
+    score += 15;
+    reasons.push("VERIFIED_CONTACT");
+  }
+  if (["barber", "auto_moto", "clinic_gym"].includes(niche)) {
+    score += 10;
+    reasons.push("PRIORITY_NICHE");
+  }
+  return { score: Math.max(0, Math.min(100, score)), reasons };
+}
+
+export function validateLeadInput(input, { partial = false } = {}) {
+  if (!input || typeof input !== "object") return { error: "Invalid payload" };
+  const out = {};
+
+  if (!partial || input.business_name !== undefined) {
+    const name = field(input.business_name, 160);
+    if (!name) return { error: "business_name is required" };
+    out.business_name = name;
+  }
+  if (!partial || input.city !== undefined) out.city = field(input.city, 100);
+  if (!partial || input.country !== undefined) {
+    const c = field(input.country, 2).toUpperCase();
+    if (c && !/^[A-Z]{2}$/.test(c)) return { error: "country must be 2-letter ISO code" };
+    out.country = c;
+  }
+  if (!partial || input.niche !== undefined) {
+    const niche = field(input.niche, 30) || "other";
+    if (!LEAD_NICHES.has(niche)) return { error: "Invalid niche" };
+    out.niche = niche;
+  }
+  if (!partial || input.website_url !== undefined) {
+    const url = safeWebUrl(input.website_url);
+    if (url === null) return { error: "Invalid website_url" };
+    out.website_url = url;
+  }
+  if (!partial || input.website_condition !== undefined) {
+    const cond = field(input.website_condition, 30) || "unknown";
+    if (!WEBSITE_CONDITIONS.has(cond)) return { error: "Invalid website_condition" };
+    out.website_condition = cond;
+  }
+  if (!partial || input.contact_method !== undefined || input.contact_value !== undefined) {
+    const method = field(input.contact_method, 20) || "Email";
+    if (!CONTACT_METHODS.has(method)) return { error: "Invalid contact_method" };
+    const normalized = normalizeContact(method, input.contact_value);
+    if (normalized === null) return { error: "Invalid contact_value for method" };
+    out.contact_method = method;
+    out.contact_value = normalized;
+  }
+  if (!partial || input.source !== undefined) {
+    const src = field(input.source, 30) || "manual";
+    if (!["manual", "csv", "inquiry"].includes(src)) return { error: "Invalid source" };
+    out.source = src;
+  }
+  if (!partial || input.source_url !== undefined) {
+    const srcUrl = safeWebUrl(input.source_url);
+    if (srcUrl === null) return { error: "Invalid source_url" };
+    out.source_url = srcUrl;
+  }
+  if (input.rating !== undefined && input.rating !== null && input.rating !== "") {
+    const r = Number(input.rating);
+    if (!Number.isFinite(r) || r < 0 || r > 5) return { error: "Invalid rating" };
+    out.rating = r;
+  } else if (!partial) {
+    out.rating = null;
+  }
+  if (input.reviews_count !== undefined && input.reviews_count !== null && input.reviews_count !== "") {
+    const rc = Number(input.reviews_count);
+    if (!Number.isInteger(rc) || rc < 0) return { error: "Invalid reviews_count" };
+    out.reviews_count = rc;
+  } else if (!partial) {
+    out.reviews_count = null;
+  }
+  if (input.status !== undefined) {
+    if (!LEAD_STATUSES.has(input.status)) return { error: "Invalid status" };
+    out.status = input.status;
+  } else if (!partial) {
+    out.status = "Discovered";
+  }
+  if (input.outreach_eligible !== undefined) {
+    out.outreach_eligible = input.outreach_eligible ? 1 : 0;
+  }
+  if (input.eligibility_basis !== undefined) {
+    out.eligibility_basis = field(input.eligibility_basis, 60);
+  }
+  if (input.notes !== undefined) {
+    out.notes = field(input.notes, 2000);
+  } else if (!partial) {
+    out.notes = "";
+  }
+  return { data: out };
+}
+
+async function isSuppressed(db, method, contactValue) {
+  if (!contactValue) return false;
+  const row = await db.prepare(
+    "SELECT id FROM suppressions WHERE normalized_value = ? AND channel IN (?, 'All') LIMIT 1"
+  ).bind(contactValue, method).first();
+  return Boolean(row);
+}
+
+function parseCsvLine(line) {
+  const cells = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+export function parseCsv(text) {
+  if (typeof text !== "string") return [];
+  const lines = text.replace(/\r\n?/g, "\n").split("\n").filter(line => line.trim() !== "");
+  if (lines.length < 2) return [];
+  const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase().replace(/\s+/g, "_"));
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const values = parseCsvLine(lines[i]);
+    const record = {};
+    for (let j = 0; j < headers.length; j++) {
+      if (headers[j]) record[headers[j]] = values[j] ?? "";
+    }
+    rows.push(record);
+  }
+  return rows;
+}
+
+function mapCsvRow(raw) {
+  const methodRaw = raw.contact_method || (raw.email ? "Email" : raw.whatsapp ? "WhatsApp" : raw.phone ? "Phone" : raw.facebook ? "Facebook" : "Email");
+  const method = { email: "Email", whatsapp: "WhatsApp", facebook: "Facebook", phone: "Phone" }[methodRaw.toLowerCase()] || methodRaw;
+  const contactVal = raw.contact_value || raw.email || raw.whatsapp || raw.phone || raw.facebook || "";
+  return {
+    business_name: raw.business_name || raw.name || raw.business || "",
+    city: raw.city || "",
+    country: raw.country || "",
+    niche: (raw.niche || "other").toLowerCase(),
+    website_url: raw.website_url || raw.website || "",
+    website_condition: (raw.website_condition || (raw.website_url || raw.website ? "unknown" : "none")).toLowerCase(),
+    contact_method: method,
+    contact_value: contactVal,
+    source: "csv",
+    source_url: raw.source_url || raw.listing_url || "",
+    rating: raw.rating,
+    reviews_count: raw.reviews_count || raw.reviews,
+    notes: raw.notes || ""
+  };
+}
+
+export async function crmApi(request, env, pathname) {
+  if (!env.DB) return json({ error: "D1 binding unavailable" }, 503);
+  const url = new URL(request.url);
+
+  if (pathname === "/api/admin/leads" && request.method === "GET") {
+    const clauses = [];
+    const params = [];
+    const status = url.searchParams.get("status");
+    const niche = url.searchParams.get("niche");
+    const eligible = url.searchParams.get("eligible");
+    const q = url.searchParams.get("q")?.trim().toLowerCase();
+    if (status && LEAD_STATUSES.has(status)) {
+      clauses.push("status = ?");
+      params.push(status);
+    }
+    if (niche && LEAD_NICHES.has(niche)) {
+      clauses.push("niche = ?");
+      params.push(niche);
+    }
+    if (eligible === "1" || eligible === "0") {
+      clauses.push("outreach_eligible = ?");
+      params.push(Number(eligible));
+    }
+    if (q) {
+      clauses.push("(LOWER(business_name) LIKE ? OR LOWER(city) LIKE ? OR LOWER(contact_value) LIKE ? OR LOWER(notes) LIKE ?)");
+      const like = `%${q}%`;
+      params.push(like, like, like, like);
+    }
+    const where = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
+    const { results } = await env.DB.prepare(`SELECT * FROM leads ${where} ORDER BY id DESC LIMIT 500`).bind(...params).all();
+    return json({ leads: results });
+  }
+
+  if (pathname === "/api/admin/leads" && request.method === "POST") {
+    const input = await readJson(request);
+    const { data, error } = validateLeadInput(input);
+    if (error) return json({ error }, 400);
+
+    const now = new Date().toISOString();
+    const normKey = computeNormalizedKey(data.business_name, data.city, data.country);
+    const suppressed = await isSuppressed(env.DB, data.contact_method, data.contact_value);
+    const excluded = isExcludedCity(data.city);
+    const { score, reasons } = scoreLead({
+      websiteCondition: data.website_condition,
+      rating: data.rating,
+      reviewsCount: data.reviews_count,
+      contactValue: data.contact_value,
+      niche: data.niche
+    });
+
+    let status = data.status;
+    let eligible = data.outreach_eligible ?? (data.contact_value && !excluded && !suppressed ? 1 : 0);
+    let basis = data.eligibility_basis || (eligible ? "verified_business_contact" : "pending_review");
+    if (suppressed) {
+      status = "Opted Out";
+      eligible = 0;
+      basis = "suppressed";
+    } else if (excluded) {
+      status = "Rejected";
+      eligible = 0;
+      basis = "excluded_city";
+    }
+
+    const res = await env.DB.prepare(
+      `INSERT INTO leads (
+        created_at, updated_at, business_name, normalized_key, city, country, niche,
+        website_url, website_condition, contact_method, contact_value, source, source_url,
+        rating, reviews_count, qualification_score, qualification_reasons, status,
+        outreach_eligible, eligibility_basis, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      now, now, data.business_name, normKey, data.city, data.country, data.niche,
+      data.website_url, data.website_condition, data.contact_method, data.contact_value,
+      data.source, data.source_url, data.rating, data.reviews_count,
+      score, JSON.stringify(reasons), status, eligible, basis, data.notes
+    ).run();
+
+    const created = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(res.meta.last_row_id).first();
+    return json({ lead: created }, 201);
+  }
+
+  if (pathname === "/api/admin/leads/import" && request.method === "POST") {
+    const input = await readJson(request, 262144);
+    if (!input || typeof input.csv !== "string") return json({ error: "CSV string required" }, 400);
+    const dryRun = input.dryRun !== false;
+    const rawRows = parseCsv(input.csv);
+    if (!rawRows.length) return json({ error: "CSV must include header and at least one row" }, 400);
+    if (rawRows.length > 500) return json({ error: "Maximum 500 rows per import" }, 400);
+
+    const existingLeads = await env.DB.prepare("SELECT normalized_key, contact_method, contact_value FROM leads").all();
+    const existingKeys = new Set(existingLeads.results.map(r => r.normalized_key));
+    const existingContacts = new Set(
+      existingLeads.results.filter(r => r.contact_value).map(r => `${r.contact_method}:${r.contact_value}`)
+    );
+    const suppRows = await env.DB.prepare("SELECT channel, normalized_value FROM suppressions").all();
+    const suppSet = new Set(suppRows.results.map(r => `${r.channel}:${r.normalized_value}`));
+
+    const previewRows = [];
+    const toInsert = [];
+    let duplicates = 0;
+    let invalid = 0;
+    let suppressed = 0;
+
+    for (let i = 0; i < rawRows.length; i++) {
+      const mapped = mapCsvRow(rawRows[i]);
+      const { data, error } = validateLeadInput(mapped);
+      if (error) {
+        invalid++;
+        previewRows.push({ row: i + 1, business_name: mapped.business_name, outcome: "invalid", reason: error });
+        continue;
+      }
+      const normKey = computeNormalizedKey(data.business_name, data.city, data.country);
+      const contactKey = data.contact_value ? `${data.contact_method}:${data.contact_value}` : "";
+      if (existingKeys.has(normKey) || (contactKey && existingContacts.has(contactKey))) {
+        duplicates++;
+        previewRows.push({ row: i + 1, business_name: data.business_name, outcome: "duplicate", reason: "Matches existing or earlier row" });
+        continue;
+      }
+      existingKeys.add(normKey);
+      if (contactKey) existingContacts.add(contactKey);
+
+      const isSupp = Boolean(
+        data.contact_value &&
+        (suppSet.has(`${data.contact_method}:${data.contact_value}`) || suppSet.has(`All:${data.contact_value}`))
+      );
+      const excluded = isExcludedCity(data.city);
+      const { score, reasons } = scoreLead({
+        websiteCondition: data.website_condition,
+        rating: data.rating,
+        reviewsCount: data.reviews_count,
+        contactValue: data.contact_value,
+        niche: data.niche
+      });
+
+      let status = score >= 50 ? "Qualified" : "Discovered";
+      let eligible = data.contact_value && !excluded && !isSupp && score >= 50 ? 1 : 0;
+      let basis = eligible ? "verified_business_contact" : "pending_review";
+      if (isSupp) {
+        suppressed++;
+        status = "Opted Out";
+        eligible = 0;
+        basis = "suppressed";
+      } else if (excluded) {
+        status = "Rejected";
+        eligible = 0;
+        basis = "excluded_city";
+      }
+
+      toInsert.push({ ...data, normKey, score, reasons, status, eligible, basis });
+      previewRows.push({
+        row: i + 1,
+        business_name: data.business_name,
+        outcome: isSupp ? "suppressed" : excluded ? "excluded" : "valid",
+        score,
+        status
+      });
+    }
+
+    if (!dryRun && toInsert.length) {
+      const now = new Date().toISOString();
+      const stmt = env.DB.prepare(
+        `INSERT INTO leads (
+          created_at, updated_at, business_name, normalized_key, city, country, niche,
+          website_url, website_condition, contact_method, contact_value, source, source_url,
+          rating, reviews_count, qualification_score, qualification_reasons, status,
+          outreach_eligible, eligibility_basis, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      await env.DB.batch(
+        toInsert.map(item => stmt.bind(
+          now, now, item.business_name, item.normKey, item.city, item.country, item.niche,
+          item.website_url, item.website_condition, item.contact_method, item.contact_value,
+          item.source, item.source_url, item.rating, item.reviews_count,
+          item.score, JSON.stringify(item.reasons), item.status, item.eligible, item.basis, item.notes
+        ))
+      );
+    }
+
+    return json({
+      preview: dryRun,
+      total: rawRows.length,
+      valid: toInsert.length,
+      inserted: dryRun ? 0 : toInsert.length,
+      duplicates,
+      invalid,
+      suppressed,
+      rows: previewRows.slice(0, 100)
+    });
+  }
+
+  const leadMatch = pathname.match(/^\/api\/admin\/leads\/([1-9]\d*)$/);
+  if (leadMatch) {
+    const id = Number(leadMatch[1]);
+    if (request.method === "PATCH") {
+      const existing = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
+      if (!existing) return json({ error: "Lead not found" }, 404);
+      const input = await readJson(request);
+      const { data, error } = validateLeadInput(input, { partial: true });
+      if (error) return json({ error }, 400);
+
+      const merged = { ...existing, ...data };
+      const suppressed = await isSuppressed(env.DB, merged.contact_method, merged.contact_value);
+      const excluded = isExcludedCity(merged.city);
+      const { score, reasons } = scoreLead({
+        websiteCondition: merged.website_condition,
+        rating: merged.rating,
+        reviewsCount: merged.reviews_count,
+        contactValue: merged.contact_value,
+        niche: merged.niche
+      });
+
+      let status = merged.status;
+      let eligible = merged.outreach_eligible ? 1 : 0;
+      let basis = merged.eligibility_basis;
+      if (suppressed) {
+        status = "Opted Out";
+        eligible = 0;
+        basis = "suppressed";
+      } else if (excluded) {
+        eligible = 0;
+        basis = "excluded_city";
+      }
+
+      const normKey = computeNormalizedKey(merged.business_name, merged.city, merged.country);
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE leads SET
+          updated_at = ?, business_name = ?, normalized_key = ?, city = ?, country = ?,
+          niche = ?, website_url = ?, website_condition = ?, contact_method = ?,
+          contact_value = ?, source_url = ?, rating = ?, reviews_count = ?,
+          qualification_score = ?, qualification_reasons = ?, status = ?,
+          outreach_eligible = ?, eligibility_basis = ?, notes = ?
+         WHERE id = ?`
+      ).bind(
+        now, merged.business_name, normKey, merged.city, merged.country,
+        merged.niche, merged.website_url, merged.website_condition, merged.contact_method,
+        merged.contact_value, merged.source_url, merged.rating, merged.reviews_count,
+        score, JSON.stringify(reasons), status, eligible, basis, merged.notes, id
+      ).run();
+
+      const updated = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
+      return json({ lead: updated });
+    }
+    if (request.method === "DELETE") {
+      const res = await env.DB.prepare("DELETE FROM leads WHERE id = ?").bind(id).run();
+      return res.meta.changes ? json({ success: true }) : json({ error: "Lead not found" }, 404);
+    }
+    return json({ error: "Method not allowed" }, 405);
+  }
+
+  if (pathname === "/api/admin/suppressions" && request.method === "GET") {
+    const { results } = await env.DB.prepare("SELECT * FROM suppressions ORDER BY id DESC LIMIT 500").all();
+    return json({ suppressions: results });
+  }
+
+  if (pathname === "/api/admin/suppressions" && request.method === "POST") {
+    const input = await readJson(request);
+    if (!input) return json({ error: "Invalid payload" }, 400);
+    const channel = field(input.channel, 20) || "Email";
+    if (!SUPPRESSION_CHANNELS.has(channel)) return json({ error: "Invalid channel" }, 400);
+    const reason = field(input.reason, 30) || "opt_out";
+    if (!SUPPRESSION_REASONS.has(reason)) return json({ error: "Invalid reason" }, 400);
+    const normalized = channel === "All"
+      ? field(input.value, 500).toLowerCase()
+      : normalizeContact(channel, input.value);
+    if (!normalized) return json({ error: "Invalid contact value" }, 400);
+
+    const now = new Date().toISOString();
+    const notes = field(input.notes, 500);
+    await env.DB.prepare(
+      `INSERT INTO suppressions (created_at, channel, normalized_value, reason, notes)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(channel, normalized_value) DO UPDATE SET reason = excluded.reason, notes = excluded.notes`
+    ).bind(now, channel, normalized, reason, notes).run();
+
+    // Immediately suppress any matching leads across duplicates.
+    if (channel === "All") {
+      await env.DB.prepare(
+        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ? WHERE contact_value = ?"
+      ).bind(now, normalized).run();
+    } else {
+      await env.DB.prepare(
+        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ? WHERE contact_method = ? AND contact_value = ?"
+      ).bind(now, channel, normalized).run();
+    }
+    return json({ success: true }, 201);
+  }
+
+  const suppMatch = pathname.match(/^\/api\/admin\/suppressions\/([1-9]\d*)$/);
+  if (suppMatch) {
+    if (request.method === "DELETE") {
+      const res = await env.DB.prepare("DELETE FROM suppressions WHERE id = ?").bind(Number(suppMatch[1])).run();
+      return res.meta.changes ? json({ success: true }) : json({ error: "Suppression not found" }, 404);
+    }
+    return json({ error: "Method not allowed" }, 405);
+  }
+
+  return json({ error: "Not found" }, 404);
+}
