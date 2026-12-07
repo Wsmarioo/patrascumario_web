@@ -5,10 +5,13 @@ export const LEAD_STATUSES = new Set([
   "In Discussion", "Converted", "Rejected", "Cold", "Opted Out"
 ]);
 export const LEAD_NICHES = new Set(["barber", "auto_moto", "clinic_gym", "other"]);
-export const WEBSITE_CONDITIONS = new Set(["none", "broken", "poor_mobile", "adequate", "unknown"]);
+export const WEBSITE_CONDITIONS = new Set(["none", "broken", "social_only", "poor_mobile", "adequate", "unknown"]);
 export const CONTACT_METHODS = new Set(["Email", "WhatsApp", "Facebook", "Phone"]);
 export const SUPPRESSION_CHANNELS = new Set(["Email", "WhatsApp", "Facebook", "Phone", "All"]);
 export const SUPPRESSION_REASONS = new Set(["opt_out", "bounce", "not_interested", "manual"]);
+export const VERIFIED_ELIGIBILITY_BASES = new Set([
+  "express_consent", "b2b_verified", "inbound_request", "manual_verified"
+]);
 
 function field(value, max) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -43,7 +46,24 @@ function safeWebUrl(value) {
   }
 }
 
-export function normalizeContact(method, value) {
+function canonicalizeFacebookUrl(raw) {
+  const href = safeWebUrl(raw);
+  if (!href) return null;
+  const url = new URL(href);
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (!/(^|\.)facebook\.com$|^fb\.me$/i.test(host)) return null;
+  url.protocol = "https:";
+  url.hostname = host;
+  url.hash = "";
+  for (const param of ["fbclid", "utm_source", "utm_medium", "utm_campaign", "ref"]) {
+    url.searchParams.delete(param);
+  }
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  url.pathname = path;
+  return url.href;
+}
+
+export function canonicalizeContact(method, value) {
   const raw = field(value, 500);
   if (!raw) return "";
   if (method === "Email") {
@@ -56,10 +76,13 @@ export function normalizeContact(method, value) {
     return /^[1-9]\d{6,14}$/.test(digits) ? digits : null;
   }
   if (method === "Facebook") {
-    const url = safeWebUrl(raw);
-    if (!url) return null;
-    const host = new URL(url).hostname;
-    return /(^|\.)facebook\.com$|^fb\.me$/i.test(host) ? url : null;
+    return canonicalizeFacebookUrl(raw);
+  }
+  if (method === "All") {
+    if (raw.includes("@")) return canonicalizeContact("Email", raw);
+    if (/^https?:\/\//i.test(raw)) return canonicalizeFacebookUrl(raw) || raw.toLowerCase();
+    if (/^\+?[\d\s().-]+$/.test(raw)) return canonicalizeContact("Phone", raw);
+    return raw.toLowerCase();
   }
   return null;
 }
@@ -79,6 +102,9 @@ export function scoreLead({ websiteCondition, rating, reviewsCount, contactValue
   } else if (websiteCondition === "broken") {
     score += 25;
     reasons.push("BROKEN_WEBSITE");
+  } else if (websiteCondition === "social_only") {
+    score += 20;
+    reasons.push("SOCIAL_ONLY");
   } else if (websiteCondition === "poor_mobile") {
     score += 15;
     reasons.push("POOR_MOBILE");
@@ -100,8 +126,20 @@ export function scoreLead({ websiteCondition, rating, reviewsCount, contactValue
   return { score: Math.max(0, Math.min(100, score)), reasons };
 }
 
+export async function isContactSuppressed(db, method, canonicalValue) {
+  if (!canonicalValue) return false;
+  const phoneEquiv = method === "WhatsApp" || method === "Phone";
+  const sql = phoneEquiv
+    ? "SELECT id FROM suppressions WHERE normalized_value = ? AND channel IN ('WhatsApp', 'Phone', 'All') LIMIT 1"
+    : "SELECT id FROM suppressions WHERE normalized_value = ? AND channel IN (?, 'All') LIMIT 1";
+  const row = phoneEquiv
+    ? await db.prepare(sql).bind(canonicalValue).first()
+    : await db.prepare(sql).bind(canonicalValue, method).first();
+  return Boolean(row);
+}
+
 export function validateLeadInput(input, { partial = false } = {}) {
-  if (!input || typeof input !== "object") return { error: "Invalid payload" };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "Invalid payload" };
   const out = {};
 
   if (!partial || input.business_name !== undefined) {
@@ -111,7 +149,8 @@ export function validateLeadInput(input, { partial = false } = {}) {
   }
   if (!partial || input.city !== undefined) out.city = field(input.city, 100);
   if (!partial || input.country !== undefined) {
-    const c = field(input.country, 2).toUpperCase();
+    let c = field(input.country, 2).toUpperCase();
+    if (c === "UK") c = "GB";
     if (c && !/^[A-Z]{2}$/.test(c)) return { error: "country must be 2-letter ISO code" };
     out.country = c;
   }
@@ -133,7 +172,7 @@ export function validateLeadInput(input, { partial = false } = {}) {
   if (!partial || input.contact_method !== undefined || input.contact_value !== undefined) {
     const method = field(input.contact_method, 20) || "Email";
     if (!CONTACT_METHODS.has(method)) return { error: "Invalid contact_method" };
-    const normalized = normalizeContact(method, input.contact_value);
+    const normalized = canonicalizeContact(method, input.contact_value);
     if (normalized === null) return { error: "Invalid contact_value for method" };
     out.contact_method = method;
     out.contact_value = normalized;
@@ -148,6 +187,26 @@ export function validateLeadInput(input, { partial = false } = {}) {
     if (srcUrl === null) return { error: "Invalid source_url" };
     out.source_url = srcUrl;
   }
+  if (!partial || input.listed_url !== undefined) {
+    const listedUrl = safeWebUrl(input.listed_url);
+    if (listedUrl === null) return { error: "Invalid listed_url" };
+    out.listed_url = listedUrl;
+  }
+  if (!partial || input.maps_url !== undefined) {
+    const mapsUrl = safeWebUrl(input.maps_url);
+    if (mapsUrl === null) return { error: "Invalid maps_url" };
+    out.maps_url = mapsUrl;
+  }
+  if (!partial || input.demo_url !== undefined) {
+    const demoUrl = safeWebUrl(input.demo_url);
+    if (demoUrl === null) return { error: "Invalid demo_url" };
+    out.demo_url = demoUrl;
+  }
+  if (!partial || input.source_lead_id !== undefined) out.source_lead_id = field(input.source_lead_id, 64);
+  if (!partial || input.source_date_added !== undefined) out.source_date_added = field(input.source_date_added, 32);
+  if (!partial || input.quote_amount !== undefined) out.quote_amount = field(input.quote_amount, 40);
+  if (!partial || input.legacy_status !== undefined) out.legacy_status = field(input.legacy_status, 40);
+
   if (input.rating !== undefined && input.rating !== null && input.rating !== "") {
     const r = Number(input.rating);
     if (!Number.isFinite(r) || r < 0 || r > 5) return { error: "Invalid rating" };
@@ -168,7 +227,11 @@ export function validateLeadInput(input, { partial = false } = {}) {
   } else if (!partial) {
     out.status = "Discovered";
   }
+  // H6: Strict boolean validation for outreach_eligible
   if (input.outreach_eligible !== undefined) {
+    if (typeof input.outreach_eligible !== "boolean") {
+      return { error: "outreach_eligible must be a boolean" };
+    }
     out.outreach_eligible = input.outreach_eligible ? 1 : 0;
   }
   if (input.eligibility_basis !== undefined) {
@@ -182,77 +245,149 @@ export function validateLeadInput(input, { partial = false } = {}) {
   return { data: out };
 }
 
-async function isSuppressed(db, method, contactValue) {
-  if (!contactValue) return false;
-  const row = await db.prepare(
-    "SELECT id FROM suppressions WHERE normalized_value = ? AND channel IN (?, 'All') LIMIT 1"
-  ).bind(contactValue, method).first();
-  return Boolean(row);
-}
+// M5: Full multiline-aware CSV parser with unclosed quote & column count checks
+export function parseCsv(text) {
+  if (typeof text !== "string") return { error: "CSV must be a string", rows: [] };
+  const input = text.replace(/\r\n?/g, "\n").trim();
+  if (!input) return { error: "Empty CSV", rows: [] };
 
-function parseCsvLine(line) {
-  const cells = [];
-  let current = "";
+  const records = [];
+  let row = [];
+  let cell = "";
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
     if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
       } else {
-        current += ch;
+        cell += ch;
       }
     } else if (ch === '"') {
+      if (cell.length > 0) return { error: "Malformed quote inside unquoted field", rows: [] };
       inQuotes = true;
     } else if (ch === ",") {
-      cells.push(current.trim());
-      current = "";
+      row.push(cell.trim());
+      cell = "";
+    } else if (ch === "\n") {
+      row.push(cell.trim());
+      if (row.some(c => c !== "")) records.push(row);
+      row = [];
+      cell = "";
     } else {
-      current += ch;
+      cell += ch;
     }
   }
-  cells.push(current.trim());
-  return cells;
+  if (inQuotes) return { error: "Unclosed quoted field in CSV", rows: [] };
+  row.push(cell.trim());
+  if (row.some(c => c !== "")) records.push(row);
+
+  if (records.length < 2) return { error: "CSV must include header and at least one row", rows: [] };
+  const headers = records[0].map(h => h.toLowerCase().replace(/\s+/g, "_"));
+  const rows = [];
+  for (let i = 1; i < records.length; i++) {
+    const values = records[i];
+    if (values.length !== headers.length) {
+      rows.push({ __malformed: `Expected ${headers.length} columns, got ${values.length}` });
+      continue;
+    }
+    const obj = {};
+    for (let j = 0; j < headers.length; j++) {
+      if (headers[j]) obj[headers[j]] = values[j];
+    }
+    rows.push(obj);
+  }
+  return { rows };
 }
 
-export function parseCsv(text) {
-  if (typeof text !== "string") return [];
-  const lines = text.replace(/\r\n?/g, "\n").split("\n").filter(line => line.trim() !== "");
-  if (lines.length < 2) return [];
-  const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase().replace(/\s+/g, "_"));
-  const rows = [];
-  for (let i = 1; i < lines.length; i++) {
-    const values = parseCsvLine(lines[i]);
-    const record = {};
-    for (let j = 0; j < headers.length; j++) {
-      if (headers[j]) record[headers[j]] = values[j] ?? "";
-    }
-    rows.push(record);
-  }
-  return rows;
+function mapLegacyWebStatus(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "no_website" || val === "none") return "none";
+  if (val === "broken_site" || val === "broken") return "broken";
+  if (val === "social_only") return "social_only";
+  if (val === "poor_mobile") return "poor_mobile";
+  if (val === "adequate") return "adequate";
+  return val ? "unknown" : "none";
+}
+
+function mapLegacyStatus(raw) {
+  const val = String(raw || "").trim();
+  const map = {
+    New: "Discovered",
+    Contacted: "Contacted",
+    "In Discussion": "In Discussion",
+    Converted: "Converted",
+    Cold: "Cold"
+  };
+  return map[val] || (LEAD_STATUSES.has(val) ? val : "Discovered");
 }
 
 function mapCsvRow(raw) {
-  const methodRaw = raw.contact_method || (raw.email ? "Email" : raw.whatsapp ? "WhatsApp" : raw.phone ? "Phone" : raw.facebook ? "Facebook" : "Email");
-  const method = { email: "Email", whatsapp: "WhatsApp", facebook: "Facebook", phone: "Phone" }[methodRaw.toLowerCase()] || methodRaw;
-  const contactVal = raw.contact_value || raw.email || raw.whatsapp || raw.phone || raw.facebook || "";
+  // Support both Windows qualified_leads.csv and leads_tracker.csv schemas
+  const channelRaw = raw.contact_method || raw.channel ||
+    (raw.email ? "Email" : raw.whatsapp ? "WhatsApp" : raw.phone ? "Phone" : raw.facebook ? "Facebook" : "Email");
+  const method = { email: "Email", whatsapp: "WhatsApp", facebook: "Facebook", phone: "Phone" }[channelRaw.toLowerCase()] || channelRaw;
+  const contactVal = raw.contact_value || raw.contact_handle || raw.email || raw.whatsapp || raw.phone || raw.facebook || "";
+
+  const webCondRaw = raw.website_condition || raw.current_web_status || raw.gap_type;
+  const websiteCondition = webCondRaw ? mapLegacyWebStatus(webCondRaw) : (raw.website_url || raw.website || raw.listed_url ? "unknown" : "none");
+
+  const status = raw.status ? mapLegacyStatus(raw.status) : undefined;
+  const country = raw.country || raw.market || "";
+
   return {
     business_name: raw.business_name || raw.name || raw.business || "",
     city: raw.city || "",
-    country: raw.country || "",
+    country,
     niche: (raw.niche || "other").toLowerCase(),
     website_url: raw.website_url || raw.website || "",
-    website_condition: (raw.website_condition || (raw.website_url || raw.website ? "unknown" : "none")).toLowerCase(),
+    website_condition: websiteCondition,
     contact_method: method,
     contact_value: contactVal,
     source: "csv",
-    source_url: raw.source_url || raw.listing_url || "",
+    source_url: raw.source_url || raw.maps_url || raw.listing_url || "",
+    listed_url: raw.listed_url || "",
+    maps_url: raw.maps_url || "",
+    source_lead_id: raw.lead_id || "",
+    source_date_added: raw.date_added || "",
+    demo_url: raw.demo_url || "",
+    quote_amount: raw.quote_amount || "",
+    legacy_status: raw.status || "",
+    status,
     rating: raw.rating,
     reviews_count: raw.reviews_count || raw.reviews,
     notes: raw.notes || ""
+  };
+}
+
+function resolveEligibility({ requestedEligible, requestedBasis, existingBasis, existingVerifiedAt, contactValue, city, suppressed, now }) {
+  if (suppressed) {
+    return { eligible: 0, basis: "suppressed", verifiedAt: existingVerifiedAt || "", forceStatus: "Opted Out" };
+  }
+  if (isExcludedCity(city)) {
+    return { eligible: 0, basis: "excluded_city", verifiedAt: existingVerifiedAt || "", forceStatus: null };
+  }
+  if (!contactValue) {
+    return { eligible: 0, basis: "missing_contact", verifiedAt: existingVerifiedAt || "", forceStatus: null };
+  }
+  const basis = requestedBasis !== undefined ? requestedBasis : existingBasis;
+  if (requestedEligible === 1) {
+    if (!VERIFIED_ELIGIBILITY_BASES.has(basis)) {
+      return { error: "Enabling outreach_eligible requires a verified eligibility_basis (express_consent, b2b_verified, inbound_request, manual_verified)" };
+    }
+    return { eligible: 1, basis, verifiedAt: existingVerifiedAt || now, forceStatus: null };
+  }
+  return {
+    eligible: 0,
+    basis: basis && basis !== "suppressed" && basis !== "excluded_city" ? basis : "pending_review",
+    verifiedAt: existingVerifiedAt || "",
+    forceStatus: null
   };
 }
 
@@ -267,6 +402,9 @@ export async function crmApi(request, env, pathname) {
     const niche = url.searchParams.get("niche");
     const eligible = url.searchParams.get("eligible");
     const q = url.searchParams.get("q")?.trim().toLowerCase();
+    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit")) || 50));
+    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+
     if (status && LEAD_STATUSES.has(status)) {
       clauses.push("status = ?");
       params.push(status);
@@ -284,9 +422,35 @@ export async function crmApi(request, env, pathname) {
       const like = `%${q}%`;
       params.push(like, like, like, like);
     }
+
     const where = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
-    const { results } = await env.DB.prepare(`SELECT * FROM leads ${where} ORDER BY id DESC LIMIT 500`).bind(...params).all();
-    return json({ leads: results });
+    const [{ results }, filteredCountRow, countsRow] = await Promise.all([
+      env.DB.prepare(`SELECT * FROM leads ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).bind(...params, limit, offset).all(),
+      env.DB.prepare(`SELECT COUNT(*) AS total FROM leads ${where}`).bind(...params).first(),
+      env.DB.prepare(
+        `SELECT
+           COUNT(*) AS total,
+           SUM(CASE WHEN qualification_score >= 50 THEN 1 ELSE 0 END) AS qualified,
+           SUM(CASE WHEN outreach_eligible = 1 THEN 1 ELSE 0 END) AS eligible,
+           SUM(CASE WHEN status = 'Contacted' THEN 1 ELSE 0 END) AS contacted,
+           SUM(CASE WHEN status = 'Converted' THEN 1 ELSE 0 END) AS converted
+         FROM leads`
+      ).first()
+    ]);
+
+    return json({
+      leads: results,
+      total: filteredCountRow?.total || 0,
+      limit,
+      offset,
+      counts: {
+        total: countsRow?.total || 0,
+        qualified: countsRow?.qualified || 0,
+        eligible: countsRow?.eligible || 0,
+        contacted: countsRow?.contacted || 0,
+        converted: countsRow?.converted || 0
+      }
+    });
   }
 
   if (pathname === "/api/admin/leads" && request.method === "POST") {
@@ -296,8 +460,19 @@ export async function crmApi(request, env, pathname) {
 
     const now = new Date().toISOString();
     const normKey = computeNormalizedKey(data.business_name, data.city, data.country);
-    const suppressed = await isSuppressed(env.DB, data.contact_method, data.contact_value);
-    const excluded = isExcludedCity(data.city);
+    const suppressed = await isContactSuppressed(env.DB, data.contact_method, data.contact_value);
+    const elig = resolveEligibility({
+      requestedEligible: data.outreach_eligible ?? 0,
+      requestedBasis: data.eligibility_basis,
+      existingBasis: "pending_review",
+      existingVerifiedAt: "",
+      contactValue: data.contact_value,
+      city: data.city,
+      suppressed,
+      now
+    });
+    if (elig.error) return json({ error: elig.error }, 400);
+
     const { score, reasons } = scoreLead({
       websiteCondition: data.website_condition,
       rating: data.rating,
@@ -306,47 +481,54 @@ export async function crmApi(request, env, pathname) {
       niche: data.niche
     });
 
-    let status = data.status;
-    let eligible = data.outreach_eligible ?? (data.contact_value && !excluded && !suppressed ? 1 : 0);
-    let basis = data.eligibility_basis || (eligible ? "verified_business_contact" : "pending_review");
-    if (suppressed) {
-      status = "Opted Out";
-      eligible = 0;
-      basis = "suppressed";
-    } else if (excluded) {
-      status = "Rejected";
-      eligible = 0;
-      basis = "excluded_city";
+    let status = elig.forceStatus || (isExcludedCity(data.city) ? "Rejected" : data.status);
+
+    try {
+      const res = await env.DB.prepare(
+        `INSERT INTO leads (
+          created_at, updated_at, business_name, normalized_key, city, country, niche,
+          website_url, website_condition, contact_method, contact_value, source, source_url,
+          rating, reviews_count, qualification_score, qualification_reasons, status,
+          outreach_eligible, eligibility_basis, notes,
+          verified_at, source_lead_id, source_date_added, demo_url, quote_amount, legacy_status, listed_url, maps_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        now, now, data.business_name, normKey, data.city, data.country, data.niche,
+        data.website_url, data.website_condition, data.contact_method, data.contact_value,
+        data.source, data.source_url, data.rating, data.reviews_count,
+        score, JSON.stringify(reasons), status, elig.eligible, elig.basis, data.notes,
+        elig.verifiedAt, data.source_lead_id, data.source_date_added, data.demo_url,
+        data.quote_amount, data.legacy_status, data.listed_url, data.maps_url
+      ).run();
+
+      const created = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(res.meta.last_row_id).first();
+      return json({ lead: created }, 201);
+    } catch (err) {
+      if (String(err?.message || "").includes("UNIQUE")) {
+        return json({ error: "Duplicate lead identity or source_lead_id" }, 409);
+      }
+      throw err;
     }
-
-    const res = await env.DB.prepare(
-      `INSERT INTO leads (
-        created_at, updated_at, business_name, normalized_key, city, country, niche,
-        website_url, website_condition, contact_method, contact_value, source, source_url,
-        rating, reviews_count, qualification_score, qualification_reasons, status,
-        outreach_eligible, eligibility_basis, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      now, now, data.business_name, normKey, data.city, data.country, data.niche,
-      data.website_url, data.website_condition, data.contact_method, data.contact_value,
-      data.source, data.source_url, data.rating, data.reviews_count,
-      score, JSON.stringify(reasons), status, eligible, basis, data.notes
-    ).run();
-
-    const created = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(res.meta.last_row_id).first();
-    return json({ lead: created }, 201);
   }
 
   if (pathname === "/api/admin/leads/import" && request.method === "POST") {
     const input = await readJson(request, 262144);
     if (!input || typeof input.csv !== "string") return json({ error: "CSV string required" }, 400);
     const dryRun = input.dryRun !== false;
-    const rawRows = parseCsv(input.csv);
-    if (!rawRows.length) return json({ error: "CSV must include header and at least one row" }, 400);
+    const parsed = parseCsv(input.csv);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+    const rawRows = parsed.rows;
     if (rawRows.length > 500) return json({ error: "Maximum 500 rows per import" }, 400);
 
-    const existingLeads = await env.DB.prepare("SELECT normalized_key, contact_method, contact_value FROM leads").all();
-    const existingKeys = new Set(existingLeads.results.map(r => r.normalized_key));
+    const existingLeads = await env.DB.prepare(
+      "SELECT normalized_key, contact_method, contact_value, source_lead_id FROM leads"
+    ).all();
+    const existingIdentity = new Set(
+      existingLeads.results.map(r => `${r.normalized_key}::${r.contact_method}::${r.contact_value}`)
+    );
+    const existingSourceIds = new Set(
+      existingLeads.results.filter(r => r.source_lead_id).map(r => r.source_lead_id)
+    );
     const existingContacts = new Set(
       existingLeads.results.filter(r => r.contact_value).map(r => `${r.contact_method}:${r.contact_value}`)
     );
@@ -360,6 +542,11 @@ export async function crmApi(request, env, pathname) {
     let suppressed = 0;
 
     for (let i = 0; i < rawRows.length; i++) {
+      if (rawRows[i].__malformed) {
+        invalid++;
+        previewRows.push({ row: i + 1, business_name: "", outcome: "invalid", reason: rawRows[i].__malformed });
+        continue;
+      }
       const mapped = mapCsvRow(rawRows[i]);
       const { data, error } = validateLeadInput(mapped);
       if (error) {
@@ -368,18 +555,27 @@ export async function crmApi(request, env, pathname) {
         continue;
       }
       const normKey = computeNormalizedKey(data.business_name, data.city, data.country);
-      const contactKey = data.contact_value ? `${data.contact_method}:${data.contact_value}` : "";
-      if (existingKeys.has(normKey) || (contactKey && existingContacts.has(contactKey))) {
+      const identityKey = `${normKey}::${data.contact_method}::${data.contact_value}`;
+
+      if ((data.source_lead_id && existingSourceIds.has(data.source_lead_id)) || existingIdentity.has(identityKey)) {
         duplicates++;
-        previewRows.push({ row: i + 1, business_name: data.business_name, outcome: "duplicate", reason: "Matches existing or earlier row" });
+        previewRows.push({ row: i + 1, business_name: data.business_name, outcome: "duplicate", reason: "Matches existing lead identity" });
         continue;
       }
-      existingKeys.add(normKey);
+      existingIdentity.add(identityKey);
+      if (data.source_lead_id) existingSourceIds.add(data.source_lead_id);
+
+      const contactKey = data.contact_value ? `${data.contact_method}:${data.contact_value}` : "";
+      const sharedContact = Boolean(contactKey && existingContacts.has(contactKey));
       if (contactKey) existingContacts.add(contactKey);
 
+      const isPhoneEquiv = data.contact_method === "WhatsApp" || data.contact_method === "Phone";
       const isSupp = Boolean(
-        data.contact_value &&
-        (suppSet.has(`${data.contact_method}:${data.contact_value}`) || suppSet.has(`All:${data.contact_value}`))
+        data.contact_value && (
+          suppSet.has(`${data.contact_method}:${data.contact_value}`) ||
+          suppSet.has(`All:${data.contact_value}`) ||
+          (isPhoneEquiv && (suppSet.has(`WhatsApp:${data.contact_value}`) || suppSet.has(`Phone:${data.contact_value}`)))
+        )
       );
       const excluded = isExcludedCity(data.city);
       const { score, reasons } = scoreLead({
@@ -390,59 +586,67 @@ export async function crmApi(request, env, pathname) {
         niche: data.niche
       });
 
-      let status = score >= 50 ? "Qualified" : "Discovered";
-      let eligible = data.contact_value && !excluded && !isSupp && score >= 50 ? 1 : 0;
-      let basis = eligible ? "verified_business_contact" : "pending_review";
+      // H5 & H6: Preserve historical status when present; default outreach_eligible = 0 (pending_review)
+      let status = mapped.status || (score >= 50 ? "Qualified" : "Discovered");
+      let basis = "pending_review";
       if (isSupp) {
         suppressed++;
         status = "Opted Out";
-        eligible = 0;
         basis = "suppressed";
       } else if (excluded) {
         status = "Rejected";
-        eligible = 0;
         basis = "excluded_city";
       }
 
-      toInsert.push({ ...data, normKey, score, reasons, status, eligible, basis });
+      toInsert.push({ ...data, normKey, score, reasons, status, eligible: 0, basis });
       previewRows.push({
         row: i + 1,
         business_name: data.business_name,
-        outcome: isSupp ? "suppressed" : excluded ? "excluded" : "valid",
+        outcome: isSupp ? "suppressed" : excluded ? "excluded" : sharedContact ? "valid_shared_contact" : "valid",
         score,
-        status
+        status,
+        reason: sharedContact ? "Shares contact with another business" : status
       });
     }
 
+    let inserted = 0;
+    let skippedConcurrent = 0;
     if (!dryRun && toInsert.length) {
       const now = new Date().toISOString();
       const stmt = env.DB.prepare(
-        `INSERT INTO leads (
+        `INSERT OR IGNORE INTO leads (
           created_at, updated_at, business_name, normalized_key, city, country, niche,
           website_url, website_condition, contact_method, contact_value, source, source_url,
           rating, reviews_count, qualification_score, qualification_reasons, status,
-          outreach_eligible, eligibility_basis, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          outreach_eligible, eligibility_basis, notes,
+          verified_at, source_lead_id, source_date_added, demo_url, quote_amount, legacy_status, listed_url, maps_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`
       );
-      await env.DB.batch(
+      const batchRes = await env.DB.batch(
         toInsert.map(item => stmt.bind(
           now, now, item.business_name, item.normKey, item.city, item.country, item.niche,
           item.website_url, item.website_condition, item.contact_method, item.contact_value,
           item.source, item.source_url, item.rating, item.reviews_count,
-          item.score, JSON.stringify(item.reasons), item.status, item.eligible, item.basis, item.notes
+          item.score, JSON.stringify(item.reasons), item.status, 0, item.basis, item.notes,
+          item.source_lead_id, item.source_date_added, item.demo_url,
+          item.quote_amount, item.legacy_status, item.listed_url, item.maps_url
         ))
       );
+      for (const r of batchRes) {
+        if (r.meta?.changes) inserted++;
+        else skippedConcurrent++;
+      }
     }
 
     return json({
       preview: dryRun,
       total: rawRows.length,
       valid: toInsert.length,
-      inserted: dryRun ? 0 : toInsert.length,
-      duplicates,
+      inserted: dryRun ? 0 : inserted,
+      duplicates: duplicates + skippedConcurrent,
       invalid,
       suppressed,
-      rows: previewRows.slice(0, 100)
+      rows: previewRows
     });
   }
 
@@ -456,9 +660,29 @@ export async function crmApi(request, env, pathname) {
       const { data, error } = validateLeadInput(input, { partial: true });
       if (error) return json({ error }, 400);
 
+      let expectedVersion = null;
+      if (input.version !== undefined) {
+        if (!Number.isInteger(input.version) || input.version < 1) {
+          return json({ error: "Invalid version" }, 400);
+        }
+        expectedVersion = input.version;
+      }
+
       const merged = { ...existing, ...data };
-      const suppressed = await isSuppressed(env.DB, merged.contact_method, merged.contact_value);
-      const excluded = isExcludedCity(merged.city);
+      const now = new Date().toISOString();
+      const suppressed = await isContactSuppressed(env.DB, merged.contact_method, merged.contact_value);
+      const elig = resolveEligibility({
+        requestedEligible: data.outreach_eligible !== undefined ? data.outreach_eligible : existing.outreach_eligible,
+        requestedBasis: data.eligibility_basis,
+        existingBasis: existing.eligibility_basis,
+        existingVerifiedAt: existing.verified_at,
+        contactValue: merged.contact_value,
+        city: merged.city,
+        suppressed,
+        now
+      });
+      if (elig.error) return json({ error: elig.error }, 400);
+
       const { score, reasons } = scoreLead({
         websiteCondition: merged.website_condition,
         rating: merged.rating,
@@ -467,37 +691,41 @@ export async function crmApi(request, env, pathname) {
         niche: merged.niche
       });
 
-      let status = merged.status;
-      let eligible = merged.outreach_eligible ? 1 : 0;
-      let basis = merged.eligibility_basis;
-      if (suppressed) {
-        status = "Opted Out";
-        eligible = 0;
-        basis = "suppressed";
-      } else if (excluded) {
-        eligible = 0;
-        basis = "excluded_city";
-      }
-
+      const status = elig.forceStatus || merged.status;
       const normKey = computeNormalizedKey(merged.business_name, merged.city, merged.country);
-      const now = new Date().toISOString();
-      await env.DB.prepare(
-        `UPDATE leads SET
-          updated_at = ?, business_name = ?, normalized_key = ?, city = ?, country = ?,
-          niche = ?, website_url = ?, website_condition = ?, contact_method = ?,
-          contact_value = ?, source_url = ?, rating = ?, reviews_count = ?,
-          qualification_score = ?, qualification_reasons = ?, status = ?,
-          outreach_eligible = ?, eligibility_basis = ?, notes = ?
-         WHERE id = ?`
-      ).bind(
+      const versionClause = expectedVersion !== null ? " AND version = ?" : "";
+      const bindParams = [
         now, merged.business_name, normKey, merged.city, merged.country,
         merged.niche, merged.website_url, merged.website_condition, merged.contact_method,
         merged.contact_value, merged.source_url, merged.rating, merged.reviews_count,
-        score, JSON.stringify(reasons), status, eligible, basis, merged.notes, id
-      ).run();
+        score, JSON.stringify(reasons), status, elig.eligible, elig.basis, elig.verifiedAt,
+        merged.notes, id
+      ];
+      if (expectedVersion !== null) bindParams.push(expectedVersion);
 
-      const updated = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
-      return json({ lead: updated });
+      try {
+        const res = await env.DB.prepare(
+          `UPDATE leads SET
+            updated_at = ?, business_name = ?, normalized_key = ?, city = ?, country = ?,
+            niche = ?, website_url = ?, website_condition = ?, contact_method = ?,
+            contact_value = ?, source_url = ?, rating = ?, reviews_count = ?,
+            qualification_score = ?, qualification_reasons = ?, status = ?,
+            outreach_eligible = ?, eligibility_basis = ?, verified_at = ?, notes = ?,
+            version = version + 1
+           WHERE id = ?${versionClause}`
+        ).bind(...bindParams).run();
+
+        if (!res.meta?.changes) {
+          return json({ error: "Conflict: lead was modified concurrently" }, 409);
+        }
+        const updated = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
+        return json({ lead: updated });
+      } catch (err) {
+        if (String(err?.message || "").includes("UNIQUE")) {
+          return json({ error: "Duplicate lead identity" }, 409);
+        }
+        throw err;
+      }
     }
     if (request.method === "DELETE") {
       const res = await env.DB.prepare("DELETE FROM leads WHERE id = ?").bind(id).run();
@@ -518,9 +746,7 @@ export async function crmApi(request, env, pathname) {
     if (!SUPPRESSION_CHANNELS.has(channel)) return json({ error: "Invalid channel" }, 400);
     const reason = field(input.reason, 30) || "opt_out";
     if (!SUPPRESSION_REASONS.has(reason)) return json({ error: "Invalid reason" }, 400);
-    const normalized = channel === "All"
-      ? field(input.value, 500).toLowerCase()
-      : normalizeContact(channel, input.value);
+    const normalized = canonicalizeContact(channel, input.value);
     if (!normalized) return json({ error: "Invalid contact value" }, 400);
 
     const now = new Date().toISOString();
@@ -531,14 +757,18 @@ export async function crmApi(request, env, pathname) {
        ON CONFLICT(channel, normalized_value) DO UPDATE SET reason = excluded.reason, notes = excluded.notes`
     ).bind(now, channel, normalized, reason, notes).run();
 
-    // Immediately suppress any matching leads across duplicates.
+    // H2: Immediately suppress matching leads (including Phone/WhatsApp equivalence)
     if (channel === "All") {
       await env.DB.prepare(
-        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ? WHERE contact_value = ?"
+        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ?, version = version + 1 WHERE contact_value = ?"
+      ).bind(now, normalized).run();
+    } else if (channel === "WhatsApp" || channel === "Phone") {
+      await env.DB.prepare(
+        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ?, version = version + 1 WHERE contact_method IN ('WhatsApp', 'Phone') AND contact_value = ?"
       ).bind(now, normalized).run();
     } else {
       await env.DB.prepare(
-        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ? WHERE contact_method = ? AND contact_value = ?"
+        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ?, version = version + 1 WHERE contact_method = ? AND contact_value = ?"
       ).bind(now, channel, normalized).run();
     }
     return json({ success: true }, 201);
