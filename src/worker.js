@@ -1,3 +1,4 @@
+import { retryPendingAndFailedNotifications } from "./notifications.js";
 import { regions, isRegion, resolveRegion } from "./regions.js";
 import { json, readJson, createInquiry, adminApi } from "./inquiries.js";
 import { crmApi } from "./crm.js";
@@ -136,6 +137,6 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runAutomationBatch(env, { trigger: "cron" }));
+    ctx.waitUntil(Promise.all([runAutomationBatch(env, { trigger: "cron" }), retryPendingAndFailedNotifications(env)]));
   }
 };

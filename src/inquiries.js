@@ -71,8 +71,9 @@ async function rateLimitKey(request, env) {
   const forwardedIp = env.LOCAL_DEV === "true"
     ? request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()
     : "";
-  const ip = cfIp || forwardedIp || "unknown";
-  const secret = env.RATE_LIMIT_SALT || (env.LOCAL_DEV === "true" ? "studio-rl-dev" : "studio-rl-default");
+  const ip = cfIp || forwardedIp || (env.LOCAL_DEV === "true" ? "loopback" : "");
+  const secret = env.RATE_LIMIT_SALT || (env.LOCAL_DEV === "true" ? "studio-rl-dev" : "");
+  if (!secret || !ip) throw new Error("Trusted rate-limit configuration unavailable");
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -151,10 +152,15 @@ export async function adminApi(request, env, pathname) {
   const id = Number(match[1]);
   if (!match[1] && request.method === "GET") {
     const url = new URL(request.url);
-    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit")) || 100));
-    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
-    const [{ results }, countsRow] = await Promise.all([
-      env.DB.prepare("SELECT * FROM inquiries ORDER BY id DESC LIMIT ? OFFSET ?").bind(limit, offset).all(),
+    const limit = Math.max(1, Math.min(200, Math.trunc(Number(url.searchParams.get("limit"))) || 100));
+    const offset = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(Number(url.searchParams.get("offset"))) || 0));
+    const status = url.searchParams.get("status") || "";
+    const query = "%" + (url.searchParams.get("q") || "").trim() + "%";
+    const where = "WHERE (?='' OR status=?) AND (business_name LIKE ? OR contact_value LIKE ? OR listing_url LIKE ? OR notes LIKE ? OR admin_notes LIKE ? OR region LIKE ?)";
+    const params = [status,status,...Array(6).fill(query)];
+    const [{ results }, filtered, countsRow] = await Promise.all([
+      env.DB.prepare("SELECT * FROM inquiries "+where+" ORDER BY id DESC LIMIT ? OFFSET ?").bind(...params,limit, offset).all(),
+      env.DB.prepare("SELECT count(*) AS total FROM inquiries "+where).bind(...params).first(),
       env.DB.prepare(
         `SELECT
            COUNT(*) AS total,
@@ -166,7 +172,7 @@ export async function adminApi(request, env, pathname) {
     ]);
     return json({
       inquiries: results,
-      total: countsRow?.total || 0,
+      total: filtered.total,
       limit,
       offset,
       counts: {

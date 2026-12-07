@@ -3,6 +3,7 @@
 	"main": "src/worker.js",
 	"compatibility_date": "2026-12-01",
 	"preview_urls": false,
+	"triggers": { "crons": ["*/15 * * * *"] },
 	"assets": {
 		"directory": "./public",
 		"binding": "ASSETS",
@@ -10,7 +11,8 @@
 		"html_handling": "none"
 	},
 	"vars": {
-		"REQUIRE_CF_ACCESS": "true"
+		"REQUIRE_CF_ACCESS": "true",
+		"RUNTIME_ENV": "production"
 	},
 	"d1_databases": [
 		{

@@ -18,12 +18,7 @@ export function isApprovedWebhookUrl(raw, env = {}) {
     if (url.protocol !== "https:") return false;
     if (url.username || url.password) return false;
     const host = url.hostname.toLowerCase();
-    const extraHosts = String(env.ALLOWED_WEBHOOK_HOSTS || "")
-      .split(",")
-      .map(h => h.trim().toLowerCase())
-      .filter(Boolean);
-    const allowed = new Set([...DEFAULT_APPROVED_WEBHOOK_HOSTS, ...extraHosts]);
-    return allowed.has(host) || Array.from(allowed).some(h => host.endsWith("." + h));
+    return !url.port && DEFAULT_APPROVED_WEBHOOK_HOSTS.has(host);
   } catch {
     return false;
   }
@@ -47,14 +42,24 @@ async function isOwnerNotificationsEnabled(db) {
   const row = await db.prepare(
     "SELECT value FROM automation_state WHERE key = 'owner_notifications_enabled'"
   ).first();
-  return row ? row.value !== "false" : true;
+  return row?.value === "true";
+}
+
+function requireAccepted(response, channel) {
+  if (response.ok) return;
+  const error = new Error(channel + " HTTP " + response.status);
+  if (response.status === 429) error.deliveryStatus = "failed";
+  else if (response.status >= 400 && response.status < 500 && response.status !== 408)
+    error.deliveryStatus = "rejected";
+  throw error;
 }
 
 async function deliverExternal(env, eventType, summary) {
+  if (env.LOCAL_DEV === "true" || env.RUNTIME_ENV !== "production" || env.ENABLE_PROVIDER_DELIVERY !== "true") return "dry_run";
   if (env.NOTIFY_WEBHOOK_URL) {
     if (!isApprovedWebhookUrl(env.NOTIFY_WEBHOOK_URL, env)) {
       const err = new Error("Unapproved webhook host");
-      err.definiteFailure = true;
+      err.deliveryStatus = "rejected";
       throw err;
     }
     const res = await fetch(env.NOTIFY_WEBHOOK_URL, {
@@ -64,11 +69,7 @@ async function deliverExternal(env, eventType, summary) {
       redirect: "error",
       signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) {
-      const err = new Error(`Webhook HTTP ${res.status}`);
-      err.definiteFailure = res.status >= 400 && res.status < 500 && res.status !== 429;
-      throw err;
-    }
+    requireAccepted(res, "Webhook");
     return "webhook";
   }
 
@@ -84,11 +85,7 @@ async function deliverExternal(env, eventType, summary) {
       redirect: "error",
       signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) {
-      const err = new Error(`Web3Forms HTTP ${res.status}`);
-      err.definiteFailure = res.status >= 400 && res.status < 500 && res.status !== 429;
-      throw err;
-    }
+    requireAccepted(res, "Web3Forms");
     return "web3forms";
   }
 
@@ -111,10 +108,12 @@ export async function dispatchNotificationByKey(env, dedupeKey) {
     `UPDATE notifications
      SET status = 'sending', lease_token = ?, lease_expires_at = ?, attempts = attempts + 1, updated_at = ?
      WHERE dedupe_key = ?
-       AND status IN ('pending', 'failed', 'sending')
+       AND status IN ('pending', 'failed')
+       AND (SELECT value FROM automation_state WHERE key='owner_notifications_enabled')='true'
+       AND retry_at<=?
        AND attempts < 3
        AND (lease_expires_at = '' OR lease_expires_at IS NULL OR lease_expires_at <= ?)`
-  ).bind(leaseToken, leaseExpires, nowIso, dedupeKey, nowIso).run();
+  ).bind(leaseToken, leaseExpires, nowIso, dedupeKey, nowIso, nowIso).run();
 
   if (!claimed.meta?.changes) {
     return { status: "already_claimed_or_done" };
@@ -134,30 +133,22 @@ export async function dispatchNotificationByKey(env, dedupeKey) {
     return { status: finalStatus, channel };
   } catch (err) {
     const msg = sanitizeError(err);
-    // H3: Ambiguous network/timeout outcomes go to 'ambiguous' (no blind retry); definite HTTP rejections go to 'failed'
-    const isAmbiguous = !err?.definiteFailure && !/^Webhook HTTP|^Web3Forms HTTP/.test(String(err?.message || ""));
-    const nextStatus = isAmbiguous ? "ambiguous" : "failed";
+    const nextStatus = err.deliveryStatus || "ambiguous";
+    const retryAt = new Date(Date.now() + 60_000 * row.attempts).toISOString();
     await env.DB.prepare(
-      "UPDATE notifications SET status = ?, lease_token = '', lease_expires_at = '', last_error = ?, updated_at = ? WHERE dedupe_key = ? AND lease_token = ?"
-    ).bind(nextStatus, msg, new Date().toISOString(), dedupeKey, leaseToken).run();
+      "UPDATE notifications SET status = ?, retry_at = ?, lease_token = '', lease_expires_at = '', last_error = ?, updated_at = ? WHERE dedupe_key = ? AND lease_token = ?"
+    ).bind(nextStatus, retryAt, msg, new Date().toISOString(), dedupeKey, leaseToken).run();
     return { status: nextStatus, error: msg };
   }
 }
 
-export async function notifyEvent(env, { dedupeKey, eventType, label }) {
-  if (!env.DB || !dedupeKey || !eventType) return { status: "skipped" };
+export async function recordTestNotification(db, eventType, label) {
   const now = new Date().toISOString();
-  const summary = buildNotificationSummary(eventType, label);
-
-  const inserted = await env.DB.prepare(
-    `INSERT OR IGNORE INTO notifications (created_at, updated_at, dedupe_key, event_type, channel, summary, status, attempts)
-     VALUES (?, ?, ?, ?, 'pending', ?, 'pending', 0)`
-  ).bind(now, now, dedupeKey, eventType, summary).run();
-
-  if (!inserted.meta?.changes) {
-    return { status: "deduplicated" };
-  }
-  return dispatchNotificationByKey(env, dedupeKey);
+  await db.prepare(
+    `INSERT INTO notifications (created_at,updated_at,dedupe_key,event_type,channel,summary,status,attempts)
+     VALUES (?,?,?,?, 'dry_run', ?, 'dry_run', 0)`
+  ).bind(now,now,"manual:"+crypto.randomUUID(),eventType,buildNotificationSummary(eventType,label)).run();
+  return {status:"dry_run",channel:"dry_run"};
 }
 
 export async function retryPendingAndFailedNotifications(env, { limit = 5 } = {}) {
@@ -174,9 +165,9 @@ export async function retryPendingAndFailedNotifications(env, { limit = 5 } = {}
 
   const { results } = await env.DB.prepare(
     `SELECT dedupe_key FROM notifications
-     WHERE status IN ('pending', 'failed') AND attempts < 3
+     WHERE status IN ('pending', 'failed') AND attempts < 3 AND retry_at<=?
      ORDER BY id ASC LIMIT ?`
-  ).bind(limit).all();
+  ).bind(nowIso, limit).all();
 
   let succeeded = 0;
   for (const row of results) {
