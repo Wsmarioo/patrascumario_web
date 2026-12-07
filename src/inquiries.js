@@ -1,5 +1,5 @@
 import { isRegion } from "./regions.js";
-import { notifyEvent } from "./notifications.js";
+import { buildInquiryOutboxStatement, dispatchNotificationByKey } from "./notifications.js";
 
 const statuses = new Set(["New", "Replied", "Preview Sent", "Won", "Archived"]);
 const methods = new Set(["Facebook", "Email", "WhatsApp"]);
@@ -67,12 +67,22 @@ export function validateInquiry(input) {
 }
 
 async function rateLimitKey(request, env) {
-  const ip = request.headers.get("CF-Connecting-IP") ||
-    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "unknown";
-  const salt = env.RATE_LIMIT_SALT || "studio-rl-v1";
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${ip}`));
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  const cfIp = request.headers.get("CF-Connecting-IP")?.trim();
+  const forwardedIp = env.LOCAL_DEV === "true"
+    ? request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()
+    : "";
+  const ip = cfIp || forwardedIp || "unknown";
+  const secret = env.RATE_LIMIT_SALT || (env.LOCAL_DEV === "true" ? "studio-rl-dev" : "studio-rl-default");
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(ip));
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
 
 export async function checkInquiryRateLimit(request, env, ctx) {
@@ -115,21 +125,18 @@ export async function createInquiry(request, env, ctx, inferredRegion) {
   const region = isRegion(input.region) ? input.region : inferredRegion;
   const country = /^[A-Z]{2}$/.test(request.cf?.country || "") ? request.cf.country : null;
 
-  // Persist the inquiry directly to Cloudflare D1 for the /admin dashboard.
+  // H3: Persist inquiry and notification outbox row atomically in one D1 batch
   if (env.DB) {
-    const res = await env.DB.prepare(
-      "INSERT INTO inquiries (created_at, region, country, business_name, listing_url, contact_method, contact_value, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(new Date().toISOString(), region, country, lead.business, lead.listing, lead.method, lead.contact, lead.notes).run();
-    const inquiryId = res?.meta?.last_row_id;
-    if (inquiryId) {
-      const work = notifyEvent(env, {
-        dedupeKey: `inquiry:${inquiryId}:created`,
-        eventType: "inquiry_created",
-        label: lead.business
-      }).catch(() => {});
-      if (ctx?.waitUntil) ctx.waitUntil(work);
-      else await work;
-    }
+    const dedupeKey = `inquiry:${crypto.randomUUID()}:created`;
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO inquiries (created_at, region, country, business_name, listing_url, contact_method, contact_value, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).bind(new Date().toISOString(), region, country, lead.business, lead.listing, lead.method, lead.contact, lead.notes),
+      buildInquiryOutboxStatement(env.DB, { dedupeKey, label: lead.business })
+    ]);
+    const work = dispatchNotificationByKey(env, dedupeKey).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(work);
+    else await work;
   } else {
     console.warn("D1 binding unavailable");
     if (env.LOCAL_DEV !== "true") return json({ error: "Inquiry storage unavailable" }, 503);
@@ -143,24 +150,41 @@ export async function adminApi(request, env, pathname) {
   if (!env.DB) return json({ error: "D1 binding unavailable" }, 503);
   const id = Number(match[1]);
   if (!match[1] && request.method === "GET") {
-    const { results } = await env.DB.prepare("SELECT * FROM inquiries ORDER BY id DESC").all();
-    return json({ inquiries: results });
+    const url = new URL(request.url);
+    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit")) || 100));
+    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+    const [{ results }, countsRow] = await Promise.all([
+      env.DB.prepare("SELECT * FROM inquiries ORDER BY id DESC LIMIT ? OFFSET ?").bind(limit, offset).all(),
+      env.DB.prepare(
+        `SELECT
+           COUNT(*) AS total,
+           SUM(CASE WHEN status = 'New' THEN 1 ELSE 0 END) AS new_count,
+           SUM(CASE WHEN status IN ('Replied', 'Preview Sent') THEN 1 ELSE 0 END) AS progress_count,
+           SUM(CASE WHEN status = 'Won' THEN 1 ELSE 0 END) AS won_count
+         FROM inquiries`
+      ).first()
+    ]);
+    return json({
+      inquiries: results,
+      total: countsRow?.total || 0,
+      limit,
+      offset,
+      counts: {
+        total: countsRow?.total || 0,
+        new: countsRow?.new_count || 0,
+        progress: countsRow?.progress_count || 0,
+        won: countsRow?.won_count || 0
+      }
+    });
   }
   if (Number.isSafeInteger(id) && request.method === "PATCH") {
     const input = await readJson(request);
     if (!input || !statuses.has(input.status) || typeof input.admin_notes !== "string") {
       return json({ error: "Invalid status or notes" }, 400);
     }
+    // M8: Manual status changes in dashboard do not emit fake inbound reply_received events.
     const result = await env.DB.prepare("UPDATE inquiries SET status = ?, admin_notes = ? WHERE id = ?")
       .bind(input.status, field(input.admin_notes, 2000), id).run();
-    if (result.meta.changes && input.status === "Replied") {
-      const row = await env.DB.prepare("SELECT business_name FROM inquiries WHERE id = ?").bind(id).first();
-      await notifyEvent(env, {
-        dedupeKey: `inquiry:${id}:replied`,
-        eventType: "reply_received",
-        label: row?.business_name || `Inquiry #${id}`
-      }).catch(() => {});
-    }
     return result.meta.changes ? json({ success: true }) : json({ error: "Inquiry not found" }, 404);
   }
   if (Number.isSafeInteger(id) && request.method === "DELETE") {
