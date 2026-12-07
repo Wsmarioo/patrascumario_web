@@ -1,5 +1,12 @@
 const endpoint = "/api/admin/inquiries";
+const crmLeadsEndpoint = "/api/admin/leads";
+const crmImportEndpoint = "/api/admin/leads/import";
+const suppressionsEndpoint = "/api/admin/suppressions";
+const automationEndpoint = "/api/admin/automation";
+
 const statuses = ["New", "Replied", "Preview Sent", "Won", "Archived"];
+const crmStatuses = ["Discovered", "Verified", "Qualified", "Contacted", "In Discussion", "Converted", "Rejected", "Cold", "Opted Out"];
+
 const template = document.querySelector("#lead-template");
 const container = document.querySelector("#inquiries");
 const filters = document.querySelector("#filters");
@@ -11,8 +18,9 @@ let filter = "All";
 
 async function api(url, options) {
   const response = await fetch(url, options);
-  if (!response.ok) throw new Error("Request failed");
-  return response.json();
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  return data;
 }
 
 function setLink(anchor, value) {
@@ -27,6 +35,30 @@ function setLink(anchor, value) {
   }
 }
 
+/* ---------- Tabs ---------- */
+const tabButtons = document.querySelectorAll(".tab-btn");
+const tabPanels = {
+  inquiries: document.querySelector("#tab-inquiries"),
+  leads: document.querySelector("#tab-leads"),
+  suppressions: document.querySelector("#tab-suppressions"),
+  automation: document.querySelector("#tab-automation")
+};
+let crmLoaded = false;
+let suppressionsLoaded = false;
+let automationLoaded = false;
+
+for (const btn of tabButtons) {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.tab;
+    for (const b of tabButtons) b.setAttribute("aria-pressed", String(b === btn));
+    for (const [name, panel] of Object.entries(tabPanels)) panel.hidden = name !== target;
+    if (target === "leads" && !crmLoaded) loadCrmLeads();
+    if (target === "suppressions" && !suppressionsLoaded) loadSuppressions();
+    if (target === "automation" && !automationLoaded) loadAutomation();
+  });
+}
+
+/* ---------- Inquiries (preserved) ---------- */
 function updateView() {
   const query = search.value.trim().toLowerCase();
   let visible = 0;
@@ -116,6 +148,7 @@ function renderLead(lead) {
   cards.set(lead.id, card);
   container.append(card);
 }
+
 for (const value of ["All", ...statuses]) {
   const button = document.createElement("button");
   button.type = "button";
@@ -134,3 +167,404 @@ api(endpoint).then(data => {
   for (const lead of leads) renderLead(lead);
   updateView();
 }).catch(() => { feedback.textContent = "Could not load inquiries. Check your Access session and D1 binding, then refresh."; });
+
+/* ---------- CRM Leads ---------- */
+const crmTemplate = document.querySelector("#crm-lead-template");
+const crmContainer = document.querySelector("#crm-leads");
+const crmFeedback = document.querySelector("#crm-feedback");
+const crmFilterStatus = document.querySelector("#crm-filter-status");
+const crmFilterNiche = document.querySelector("#crm-filter-niche");
+const crmFilterEligible = document.querySelector("#crm-filter-eligible");
+const crmSearch = document.querySelector("#crm-search");
+let crmLeads = [];
+
+function updateCrmSummary() {
+  document.getElementById("crm-total").textContent = crmLeads.length;
+  document.getElementById("crm-qualified").textContent = crmLeads.filter(l => l.qualification_score >= 50).length;
+  document.getElementById("crm-eligible").textContent = crmLeads.filter(l => l.outreach_eligible === 1).length;
+  document.getElementById("crm-contacted").textContent = crmLeads.filter(l => l.status === "Contacted").length;
+  document.getElementById("crm-converted").textContent = crmLeads.filter(l => l.status === "Converted").length;
+}
+
+function renderCrmLeads() {
+  crmContainer.replaceChildren();
+  const q = crmSearch.value.trim().toLowerCase();
+  const st = crmFilterStatus.value;
+  const ni = crmFilterNiche.value;
+  const el = crmFilterEligible.value;
+
+  const filtered = crmLeads.filter(l => {
+    if (st && l.status !== st) return false;
+    if (ni && l.niche !== ni) return false;
+    if (el !== "" && String(l.outreach_eligible) !== el) return false;
+    if (q) {
+      const hay = [l.business_name, l.city, l.country, l.contact_value, l.notes].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  crmFeedback.textContent = filtered.length ? `${filtered.length} lead(s) shown` : "No leads match this filter.";
+  updateCrmSummary();
+
+  for (const lead of filtered) {
+    const card = crmTemplate.content.firstElementChild.cloneNode(true);
+    const find = sel => card.querySelector(sel);
+    find("h2").textContent = lead.business_name;
+    find(".crm-niche").textContent = lead.niche;
+    find(".crm-score").textContent = `Score: ${lead.qualification_score}`;
+    find(".crm-elig").textContent = lead.outreach_eligible ? "Eligible" : `Ineligible (${lead.eligibility_basis || "review"})`;
+    find(".crm-loc").textContent = [lead.city, lead.country].filter(Boolean).join(", ") || "Location unset";
+
+    const siteLink = find(".crm-website");
+    if (lead.website_url) {
+      setLink(siteLink, lead.website_url);
+      siteLink.hidden = false;
+    }
+
+    find(".method").textContent = lead.contact_method;
+    find(".contact-value").textContent = lead.contact_value || "(no contact)";
+    let reasonsText = "";
+    try {
+      const reasons = JSON.parse(lead.qualification_reasons || "[]");
+      if (reasons.length) reasonsText = reasons.join(", ");
+    } catch { /* ignore */ }
+    find(".crm-reasons").textContent = reasonsText;
+
+    const form = find("form");
+    const statusSel = form.elements.status;
+    for (const s of crmStatuses) statusSel.add(new Option(s, s));
+    statusSel.value = lead.status;
+    form.elements.website_condition.value = lead.website_condition;
+    form.elements.outreach_eligible.checked = Boolean(lead.outreach_eligible);
+    form.elements.notes.value = lead.notes || "";
+    const rowStatus = find(".row-status");
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      rowStatus.textContent = "Saving…";
+      try {
+        const res = await api(`${crmLeadsEndpoint}/${lead.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            status: statusSel.value,
+            website_condition: form.elements.website_condition.value,
+            outreach_eligible: form.elements.outreach_eligible.checked,
+            notes: form.elements.notes.value
+          })
+        });
+        Object.assign(lead, res.lead);
+        rowStatus.textContent = "Saved";
+        renderCrmLeads();
+      } catch (err) {
+        rowStatus.textContent = err.message;
+      }
+    });
+
+    find(".suppress").addEventListener("click", async () => {
+      if (!lead.contact_value) {
+        rowStatus.textContent = "No contact value to suppress.";
+        return;
+      }
+      if (!confirm(`Suppress ${lead.contact_method}: ${lead.contact_value}?`)) return;
+      rowStatus.textContent = "Suppressing…";
+      try {
+        await api(suppressionsEndpoint, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ channel: lead.contact_method, value: lead.contact_value, reason: "opt_out" })
+        });
+        suppressionsLoaded = false;
+        await loadCrmLeads();
+      } catch (err) {
+        rowStatus.textContent = err.message;
+      }
+    });
+
+    find(".delete").addEventListener("click", async () => {
+      if (!confirm("Delete this lead?")) return;
+      try {
+        await api(`${crmLeadsEndpoint}/${lead.id}`, { method: "DELETE" });
+        crmLeads = crmLeads.filter(item => item.id !== lead.id);
+        renderCrmLeads();
+      } catch (err) {
+        rowStatus.textContent = err.message;
+      }
+    });
+
+    crmContainer.append(card);
+  }
+}
+
+async function loadCrmLeads() {
+  crmFeedback.textContent = "Loading leads…";
+  try {
+    const data = await api(crmLeadsEndpoint);
+    crmLeads = data.leads;
+    crmLoaded = true;
+    renderCrmLeads();
+  } catch (err) {
+    crmFeedback.textContent = `Could not load leads: ${err.message}`;
+  }
+}
+
+for (const el of [crmFilterStatus, crmFilterNiche, crmFilterEligible, crmSearch]) {
+  el.addEventListener("input", renderCrmLeads);
+  el.addEventListener("change", renderCrmLeads);
+}
+
+const addLeadForm = document.querySelector("#add-lead-form");
+const addLeadStatus = document.querySelector("#add-lead-status");
+addLeadForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  addLeadStatus.textContent = "Creating…";
+  try {
+    const payload = Object.fromEntries(new FormData(addLeadForm));
+    const res = await api(crmLeadsEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    crmLeads.unshift(res.lead);
+    addLeadForm.reset();
+    addLeadStatus.textContent = "Lead created.";
+    renderCrmLeads();
+  } catch (err) {
+    addLeadStatus.textContent = err.message;
+  }
+});
+
+/* ---------- CSV Import ---------- */
+const csvFileInput = document.querySelector("#csv-file");
+const csvText = document.querySelector("#csv-text");
+const csvPreviewBtn = document.querySelector("#csv-preview-btn");
+const csvCommitBtn = document.querySelector("#csv-commit-btn");
+const csvStatus = document.querySelector("#csv-status");
+const csvPreviewResults = document.querySelector("#csv-preview-results");
+
+csvFileInput.addEventListener("change", async () => {
+  const file = csvFileInput.files?.[0];
+  if (!file) return;
+  csvText.value = await file.text();
+  csvCommitBtn.disabled = true;
+});
+
+csvText.addEventListener("input", () => { csvCommitBtn.disabled = true; });
+
+function renderCsvPreview(data) {
+  csvPreviewResults.replaceChildren();
+  const summary = document.createElement("p");
+  summary.textContent = `Total: ${data.total} · Valid: ${data.valid} · Duplicates: ${data.duplicates} · Invalid: ${data.invalid} · Suppressed: ${data.suppressed}`;
+  csvPreviewResults.append(summary);
+  if (!data.rows?.length) return;
+
+  const table = document.createElement("table");
+  table.className = "csv-table";
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  for (const h of ["Row", "Business", "Outcome", "Score", "Notes"]) {
+    const th = document.createElement("th");
+    th.textContent = h;
+    hr.append(th);
+  }
+  thead.append(hr);
+  table.append(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const r of data.rows) {
+    const tr = document.createElement("tr");
+    for (const val of [r.row, r.business_name || "—", r.outcome, r.score ?? "—", r.reason || r.status || ""]) {
+      const td = document.createElement("td");
+      td.textContent = String(val);
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  csvPreviewResults.append(table);
+}
+
+csvPreviewBtn.addEventListener("click", async () => {
+  csvStatus.textContent = "Previewing…";
+  csvCommitBtn.disabled = true;
+  try {
+    const data = await api(crmImportEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ csv: csvText.value, dryRun: true })
+    });
+    renderCsvPreview(data);
+    csvStatus.textContent = data.valid ? "Ready to import." : "No valid new rows.";
+    csvCommitBtn.disabled = data.valid === 0;
+  } catch (err) {
+    csvStatus.textContent = err.message;
+  }
+});
+
+csvCommitBtn.addEventListener("click", async () => {
+  csvStatus.textContent = "Importing…";
+  csvCommitBtn.disabled = true;
+  try {
+    const data = await api(crmImportEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ csv: csvText.value, dryRun: false })
+    });
+    csvStatus.textContent = `Imported ${data.inserted} lead(s).`;
+    await loadCrmLeads();
+  } catch (err) {
+    csvStatus.textContent = err.message;
+  }
+});
+
+/* ---------- Suppressions ---------- */
+const suppList = document.querySelector("#suppressions-list");
+const suppFeedback = document.querySelector("#suppression-feedback");
+const suppForm = document.querySelector("#add-suppression-form");
+const suppFormStatus = document.querySelector("#suppression-form-status");
+
+async function loadSuppressions() {
+  suppFeedback.textContent = "Loading suppressions…";
+  try {
+    const data = await api(suppressionsEndpoint);
+    suppressionsLoaded = true;
+    suppList.replaceChildren();
+    suppFeedback.textContent = data.suppressions.length ? `${data.suppressions.length} suppressed contact(s)` : "No suppressions recorded.";
+    for (const s of data.suppressions) {
+      const row = document.createElement("article");
+      row.className = "card suppression-row";
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `${s.channel}: ${s.normalized_value}`;
+      const meta = document.createElement("p");
+      meta.className = "crm-reasons";
+      meta.textContent = `Reason: ${s.reason}${s.notes ? " · " + s.notes : ""}`;
+      info.append(title, meta);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "button secondary";
+      del.textContent = "Remove";
+      del.addEventListener("click", async () => {
+        await api(`${suppressionsEndpoint}/${s.id}`, { method: "DELETE" });
+        await loadSuppressions();
+      });
+      row.append(info, del);
+      suppList.append(row);
+    }
+  } catch (err) {
+    suppFeedback.textContent = `Could not load suppressions: ${err.message}`;
+  }
+}
+
+suppForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  suppFormStatus.textContent = "Saving…";
+  try {
+    const payload = Object.fromEntries(new FormData(suppForm));
+    await api(suppressionsEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    suppForm.reset();
+    suppFormStatus.textContent = "Suppression added.";
+    crmLoaded = false;
+    await loadSuppressions();
+  } catch (err) {
+    suppFormStatus.textContent = err.message;
+  }
+});
+
+/* ---------- Automation & Notifications ---------- */
+const autoForm = document.querySelector("#automation-settings-form");
+const autoStatus = document.querySelector("#automation-status");
+const autoRunBtn = document.querySelector("#auto-run-btn");
+const autoTestNotifyBtn = document.querySelector("#auto-test-notify-btn");
+const notificationsList = document.querySelector("#notifications-list");
+const actionsList = document.querySelector("#actions-list");
+
+async function loadAutomation() {
+  autoStatus.textContent = "Loading…";
+  try {
+    const data = await api(automationEndpoint);
+    automationLoaded = true;
+    const st = data.state || {};
+    document.getElementById("auto-mode-val").textContent = st.mode || "dry_run";
+    document.getElementById("auto-cap-val").textContent = `${st.daily_used || 0}/${st.daily_cap || 10}`;
+    document.getElementById("auto-last-status").textContent = st.last_run_status || "idle";
+    document.getElementById("auto-last-at").textContent = st.last_run_at ? st.last_run_at.slice(0, 19).replace("T", " ") : "never";
+    autoForm.elements.mode.value = st.mode || "dry_run";
+    autoForm.elements.daily_cap.value = st.daily_cap || "10";
+
+    notificationsList.replaceChildren();
+    for (const n of data.notifications || []) {
+      const row = document.createElement("article");
+      row.className = "card suppression-row";
+      const text = document.createElement("span");
+      text.textContent = `[${n.status}/${n.channel}] ${n.summary} (attempts: ${n.attempts})`;
+      row.append(text);
+      notificationsList.append(row);
+    }
+    if (!data.notifications?.length) notificationsList.textContent = "No notifications recorded.";
+
+    actionsList.replaceChildren();
+    for (const a of data.actions || []) {
+      const row = document.createElement("article");
+      row.className = "card suppression-row";
+      const text = document.createElement("span");
+      text.textContent = `[${a.status}/${a.mode}] ${a.action_type} (${a.target_ref}): ${a.details}`;
+      row.append(text);
+      actionsList.append(row);
+    }
+    if (!data.actions?.length) actionsList.textContent = "No automation actions recorded.";
+    autoStatus.textContent = "";
+  } catch (err) {
+    autoStatus.textContent = err.message;
+  }
+}
+
+autoForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  autoStatus.textContent = "Saving…";
+  try {
+    await api(automationEndpoint, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        mode: autoForm.elements.mode.value,
+        daily_cap: Number(autoForm.elements.daily_cap.value)
+      })
+    });
+    autoStatus.textContent = "Settings saved.";
+    await loadAutomation();
+  } catch (err) {
+    autoStatus.textContent = err.message;
+  }
+});
+
+autoRunBtn.addEventListener("click", async () => {
+  autoStatus.textContent = "Running dry-run batch…";
+  try {
+    const res = await api(`${automationEndpoint}/run`, { method: "POST" });
+    autoStatus.textContent = `Batch: ${res.status}, processed: ${res.processed}`;
+    await loadAutomation();
+  } catch (err) {
+    autoStatus.textContent = err.message;
+  }
+});
+
+autoTestNotifyBtn.addEventListener("click", async () => {
+  autoStatus.textContent = "Sending test notification…";
+  try {
+    const res = await api("/api/admin/notifications/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ event_type: "inquiry_created", label: "Dashboard synthetic test" })
+    });
+    autoStatus.textContent = `Notification: ${res.status} (${res.channel || "none"})`;
+    await loadAutomation();
+  } catch (err) {
+    autoStatus.textContent = err.message;
+  }
+});

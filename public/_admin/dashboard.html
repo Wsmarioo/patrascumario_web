@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Inquiries · Patrascu Mario</title>
+  <title>Admin · Patrascu Mario</title>
   <link rel="icon" type="image/png" href="/assets/favicon.png">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap">
   <link rel="stylesheet" href="/styles.css">
@@ -12,22 +12,199 @@
   <script defer src="/dashboard_script.js"></script>
 </head>
 <body class="admin-page">
-  <header><div class="wrap nav"><a class="brand" href="/"><span class="mark" aria-hidden="true">PM<img src="/assets/pm_logo.webp" width="40" height="40" alt="" onerror="this.hidden=true"></span><span><b>Patrascu Mario</b><small>Web design</small></span></a><a href="/cdn-cgi/access/logout">Sign out</a></div></header>
-  <main class="wrap">
-    <h1>Inquiries</h1>
-    <dl id="summary" class="summary">
-      <div class="card"><dt>Total leads</dt><dd id="total">—</dd></div>
-      <div class="card"><dt>New</dt><dd id="new">—</dd></div>
-      <div class="card"><dt>In progress</dt><dd id="progress">—</dd></div>
-      <div class="card"><dt>Won</dt><dd id="won">—</dd></div>
-    </dl>
-    <div class="toolbar">
-      <div id="filters" role="group" aria-label="Filter by status"></div>
-      <label>Search leads <input id="search" type="search" placeholder="Business, contact or notes"></label>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="/"><span class="mark" aria-hidden="true">PM<img src="/assets/pm_logo.webp" width="40" height="40" alt="" onerror="this.hidden=true"></span><span><b>Patrascu Mario</b><small>Web design</small></span></a>
+      <nav class="admin-tabs" aria-label="Dashboard sections">
+        <button type="button" class="tab-btn" data-tab="inquiries" aria-pressed="true">Inquiries</button>
+        <button type="button" class="tab-btn" data-tab="leads" aria-pressed="false">Leads (CRM)</button>
+        <button type="button" class="tab-btn" data-tab="suppressions" aria-pressed="false">Suppressions</button>
+        <button type="button" class="tab-btn" data-tab="automation" aria-pressed="false">Automation</button>
+      </nav>
+      <a href="/cdn-cgi/access/logout">Sign out</a>
     </div>
-    <p id="admin-feedback" role="status">Loading inquiries…</p>
-    <div id="inquiries"></div>
+  </header>
+  <main class="wrap">
+    <section id="tab-inquiries" class="tab-panel">
+      <h1>Inquiries</h1>
+      <dl id="summary" class="summary">
+        <div class="card"><dt>Total inquiries</dt><dd id="total">—</dd></div>
+        <div class="card"><dt>New</dt><dd id="new">—</dd></div>
+        <div class="card"><dt>In progress</dt><dd id="progress">—</dd></div>
+        <div class="card"><dt>Won</dt><dd id="won">—</dd></div>
+      </dl>
+      <div class="toolbar">
+        <div id="filters" role="group" aria-label="Filter by status"></div>
+        <label>Search inquiries <input id="search" type="search" placeholder="Business, contact or notes"></label>
+      </div>
+      <p id="admin-feedback" role="status">Loading inquiries…</p>
+      <div id="inquiries"></div>
+    </section>
+
+    <section id="tab-leads" class="tab-panel" hidden>
+      <h1>Leads (CRM)</h1>
+      <dl class="summary summary-5">
+        <div class="card"><dt>Total leads</dt><dd id="crm-total">—</dd></div>
+        <div class="card"><dt>Qualified (50+)</dt><dd id="crm-qualified">—</dd></div>
+        <div class="card"><dt>Outreach eligible</dt><dd id="crm-eligible">—</dd></div>
+        <div class="card"><dt>Contacted</dt><dd id="crm-contacted">—</dd></div>
+        <div class="card"><dt>Converted</dt><dd id="crm-converted">—</dd></div>
+      </dl>
+
+      <div class="crm-panels">
+        <details class="card crm-panel">
+          <summary>+ Add lead</summary>
+          <form id="add-lead-form" class="crm-form">
+            <label>Business name <input name="business_name" required maxlength="160"></label>
+            <label>City <input name="city" maxlength="100"></label>
+            <label>Country (ISO) <input name="country" maxlength="2" placeholder="RO, UK, US"></label>
+            <label>Niche
+              <select name="niche">
+                <option value="barber">barber</option>
+                <option value="auto_moto">auto_moto</option>
+                <option value="clinic_gym">clinic_gym</option>
+                <option value="other">other</option>
+              </select>
+            </label>
+            <label>Website URL <input name="website_url" type="url" maxlength="500" placeholder="https://..."></label>
+            <label>Website condition
+              <select name="website_condition">
+                <option value="none">none</option>
+                <option value="broken">broken</option>
+                <option value="poor_mobile">poor_mobile</option>
+                <option value="adequate">adequate</option>
+                <option value="unknown">unknown</option>
+              </select>
+            </label>
+            <label>Contact method
+              <select name="contact_method">
+                <option value="Email">Email</option>
+                <option value="WhatsApp">WhatsApp</option>
+                <option value="Facebook">Facebook</option>
+                <option value="Phone">Phone</option>
+              </select>
+            </label>
+            <label>Contact value <input name="contact_value" maxlength="500"></label>
+            <label class="full">Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+            <div class="actions full">
+              <button type="submit" class="button primary">Create lead</button>
+              <span id="add-lead-status" role="status"></span>
+            </div>
+          </form>
+        </details>
+
+        <details class="card crm-panel">
+          <summary>Import CSV</summary>
+          <div class="crm-form">
+            <label class="full">Upload CSV file <input id="csv-file" type="file" accept=".csv,text/csv"></label>
+            <label class="full">Or paste CSV (headers: business_name, city, country, niche, website_url, website_condition, contact_method, contact_value, rating, reviews_count, notes)
+              <textarea id="csv-text" rows="5" placeholder="business_name,city,country,niche,website_condition,contact_method,contact_value&#10;Stillwell Barbers,London,UK,barber,none,Email,hello@example.com"></textarea>
+            </label>
+            <div class="actions full">
+              <button type="button" id="csv-preview-btn" class="button secondary">Preview import</button>
+              <button type="button" id="csv-commit-btn" class="button primary" disabled>Confirm import</button>
+              <span id="csv-status" role="status"></span>
+            </div>
+            <div id="csv-preview-results" class="full"></div>
+          </div>
+        </details>
+      </div>
+
+      <div class="toolbar">
+        <div class="crm-filters">
+          <label>Status
+            <select id="crm-filter-status">
+              <option value="">All statuses</option>
+              <option>Discovered</option><option>Verified</option><option>Qualified</option>
+              <option>Contacted</option><option>In Discussion</option><option>Converted</option>
+              <option>Rejected</option><option>Cold</option><option>Opted Out</option>
+            </select>
+          </label>
+          <label>Niche
+            <select id="crm-filter-niche">
+              <option value="">All niches</option>
+              <option value="barber">barber</option>
+              <option value="auto_moto">auto_moto</option>
+              <option value="clinic_gym">clinic_gym</option>
+              <option value="other">other</option>
+            </select>
+          </label>
+          <label>Eligibility
+            <select id="crm-filter-eligible">
+              <option value="">All</option>
+              <option value="1">Eligible only</option>
+              <option value="0">Ineligible only</option>
+            </select>
+          </label>
+        </div>
+        <label>Search leads <input id="crm-search" type="search" placeholder="Business, city, contact or notes"></label>
+      </div>
+      <p id="crm-feedback" role="status">Open Leads tab to load.</p>
+      <div id="crm-leads"></div>
+    </section>
+
+    <section id="tab-suppressions" class="tab-panel" hidden>
+      <h1>Contact Suppressions</h1>
+      <form id="add-suppression-form" class="card crm-form">
+        <label>Channel
+          <select name="channel">
+            <option value="Email">Email</option>
+            <option value="WhatsApp">WhatsApp</option>
+            <option value="Facebook">Facebook</option>
+            <option value="Phone">Phone</option>
+            <option value="All">All</option>
+          </select>
+        </label>
+        <label>Contact value <input name="value" required maxlength="500" placeholder="email@example.com or 407..."></label>
+        <label>Reason
+          <select name="reason">
+            <option value="opt_out">opt_out</option>
+            <option value="bounce">bounce</option>
+            <option value="not_interested">not_interested</option>
+            <option value="manual">manual</option>
+          </select>
+        </label>
+        <label>Notes <input name="notes" maxlength="500"></label>
+        <div class="actions full">
+          <button type="submit" class="button primary">Add suppression</button>
+          <span id="suppression-form-status" role="status"></span>
+        </div>
+      </form>
+      <p id="suppression-feedback" role="status"></p>
+      <div id="suppressions-list"></div>
+    </section>
+
+    <section id="tab-automation" class="tab-panel" hidden>
+      <h1>Notifications &amp; Automation</h1>
+      <dl class="summary">
+        <div class="card"><dt>Mode</dt><dd id="auto-mode-val">—</dd></div>
+        <div class="card"><dt>Daily usage</dt><dd id="auto-cap-val">—</dd></div>
+        <div class="card"><dt>Last run</dt><dd id="auto-last-status">—</dd></div>
+        <div class="card"><dt>Last run UTC</dt><dd id="auto-last-at">—</dd></div>
+      </dl>
+      <form id="automation-settings-form" class="card crm-form">
+        <label>Mode
+          <select name="mode">
+            <option value="dry_run">dry_run (no live sends)</option>
+            <option value="paused">paused</option>
+            <option value="supervised">supervised</option>
+          </select>
+        </label>
+        <label>Daily cap (1–100) <input name="daily_cap" type="number" min="1" max="100" required></label>
+        <div class="actions full">
+          <button type="submit" class="button primary">Save settings</button>
+          <button type="button" id="auto-run-btn" class="button secondary">Run dry-run batch</button>
+          <button type="button" id="auto-test-notify-btn" class="button secondary">Test notification</button>
+          <span id="automation-status" role="status"></span>
+        </div>
+      </form>
+      <h2>Recent notifications</h2>
+      <div id="notifications-list"></div>
+      <h2>Recent automation actions</h2>
+      <div id="actions-list"></div>
+    </section>
   </main>
+
   <template id="lead-template">
     <article class="card lead-card">
       <div class="lead-identity"><h2></h2><p><time></time> <span class="badge"></span></p><a class="listing" target="_blank" rel="noopener noreferrer">Open listing ↗</a></div>
@@ -36,6 +213,42 @@
         <label>Status <select name="status"></select></label>
         <label>Admin notes <textarea name="admin_notes" rows="2" maxlength="2000"></textarea></label>
         <div class="actions"><button type="submit" class="button primary">Save</button><button type="button" class="button secondary archive">Archive</button><button type="button" class="button secondary delete">Delete</button></div>
+        <p class="row-status" role="status"></p>
+      </form>
+    </article>
+  </template>
+
+  <template id="crm-lead-template">
+    <article class="card lead-card">
+      <div class="lead-identity">
+        <h2></h2>
+        <p><span class="badge crm-niche"></span> <span class="badge crm-score"></span> <span class="badge crm-elig"></span></p>
+        <p class="crm-loc"></p>
+        <a class="listing crm-website" hidden target="_blank" rel="noopener noreferrer">Website ↗</a>
+      </div>
+      <div class="lead-contact">
+        <strong class="method"></strong>
+        <span class="contact-value"></span>
+        <p class="crm-reasons"></p>
+      </div>
+      <form class="lead-edit">
+        <label>Status <select name="status"></select></label>
+        <label>Website condition
+          <select name="website_condition">
+            <option value="none">none</option>
+            <option value="broken">broken</option>
+            <option value="poor_mobile">poor_mobile</option>
+            <option value="adequate">adequate</option>
+            <option value="unknown">unknown</option>
+          </select>
+        </label>
+        <label class="inline-check"><input type="checkbox" name="outreach_eligible"> Outreach eligible</label>
+        <label>Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+        <div class="actions">
+          <button type="submit" class="button primary">Save</button>
+          <button type="button" class="button secondary suppress">Suppress</button>
+          <button type="button" class="button secondary delete">Delete</button>
+        </div>
         <p class="row-status" role="status"></p>
       </form>
     </article>
