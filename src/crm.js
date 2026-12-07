@@ -117,7 +117,7 @@ export function scoreLead({ websiteCondition, rating, reviewsCount, contactValue
   }
   if (contactValue) {
     score += 15;
-    reasons.push("VERIFIED_CONTACT");
+    reasons.push("CONTACT_PRESENT");
   }
   if (["barber", "auto_moto", "clinic_gym"].includes(niche)) {
     score += 10;
@@ -149,7 +149,7 @@ export function validateLeadInput(input, { partial = false } = {}) {
   }
   if (!partial || input.city !== undefined) out.city = field(input.city, 100);
   if (!partial || input.country !== undefined) {
-    let c = field(input.country, 2).toUpperCase();
+    let c = String(input.country || "").trim().toUpperCase();
     if (c === "UK") c = "GB";
     if (c && !/^[A-Z]{2}$/.test(c)) return { error: "country must be 2-letter ISO code" };
     out.country = c;
@@ -169,6 +169,8 @@ export function validateLeadInput(input, { partial = false } = {}) {
     if (!WEBSITE_CONDITIONS.has(cond)) return { error: "Invalid website_condition" };
     out.website_condition = cond;
   }
+  if (partial && (input.contact_method === undefined) !== (input.contact_value === undefined))
+    return {error:"Provide contact method and value together"};
   if (!partial || input.contact_method !== undefined || input.contact_value !== undefined) {
     const method = field(input.contact_method, 20) || "Email";
     if (!CONTACT_METHODS.has(method)) return { error: "Invalid contact_method" };
@@ -237,6 +239,7 @@ export function validateLeadInput(input, { partial = false } = {}) {
   if (input.eligibility_basis !== undefined) {
     out.eligibility_basis = field(input.eligibility_basis, 60);
   }
+  if (input.approval_evidence !== undefined) out.approval_evidence = field(input.approval_evidence, 500);
   if (input.notes !== undefined) {
     out.notes = field(input.notes, 2000);
   } else if (!partial) {
@@ -255,6 +258,7 @@ export function parseCsv(text) {
   let row = [];
   let cell = "";
   let inQuotes = false;
+  let closedQuote = false;
 
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
@@ -265,17 +269,22 @@ export function parseCsv(text) {
           i++;
         } else {
           inQuotes = false;
+          closedQuote = true;
         }
       } else {
         cell += ch;
       }
+    } else if (closedQuote && ch !== "," && ch !== "\n") {
+      return { error: "Unexpected text after closing quote", rows: [] };
     } else if (ch === '"') {
       if (cell.length > 0) return { error: "Malformed quote inside unquoted field", rows: [] };
       inQuotes = true;
     } else if (ch === ",") {
+      closedQuote = false;
       row.push(cell.trim());
       cell = "";
     } else if (ch === "\n") {
+      closedQuote = false;
       row.push(cell.trim());
       if (row.some(c => c !== "")) records.push(row);
       row = [];
@@ -333,7 +342,14 @@ function mapCsvRow(raw) {
   const channelRaw = raw.contact_method || raw.channel ||
     (raw.email ? "Email" : raw.whatsapp ? "WhatsApp" : raw.phone ? "Phone" : raw.facebook ? "Facebook" : "Email");
   const method = { email: "Email", whatsapp: "WhatsApp", facebook: "Facebook", phone: "Phone" }[channelRaw.toLowerCase()] || channelRaw;
-  const contactVal = raw.contact_value || raw.contact_handle || raw.email || raw.whatsapp || raw.phone || raw.facebook || "";
+  let contactVal = raw.contact_value || raw.contact_handle || raw.email || raw.whatsapp || raw.phone || raw.facebook || "";
+
+  const historical = raw.contact_handle || raw.phone;
+  let reviewNote = "";
+  if (historical && contactVal && !canonicalizeContact(method, contactVal)) {
+    reviewNote = "Historical contact requires review: " + method + " " + contactVal;
+    contactVal = "";
+  }
 
   const webCondRaw = raw.website_condition || raw.current_web_status || raw.gap_type;
   const websiteCondition = webCondRaw ? mapLegacyWebStatus(webCondRaw) : (raw.website_url || raw.website || raw.listed_url ? "unknown" : "none");
@@ -362,7 +378,7 @@ function mapCsvRow(raw) {
     status,
     rating: raw.rating,
     reviews_count: raw.reviews_count || raw.reviews,
-    notes: raw.notes || ""
+    notes: [raw.notes, reviewNote].filter(Boolean).join("\n")
   };
 }
 
@@ -402,8 +418,8 @@ export async function crmApi(request, env, pathname) {
     const niche = url.searchParams.get("niche");
     const eligible = url.searchParams.get("eligible");
     const q = url.searchParams.get("q")?.trim().toLowerCase();
-    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit")) || 50));
-    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+    const limit = Math.max(1, Math.min(200, Math.trunc(Number(url.searchParams.get("limit"))) || 50));
+    const offset = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(Number(url.searchParams.get("offset"))) || 0));
 
     if (status && LEAD_STATUSES.has(status)) {
       clauses.push("status = ?");
@@ -473,6 +489,7 @@ export async function crmApi(request, env, pathname) {
     });
     if (elig.error) return json({ error: elig.error }, 400);
 
+    if (elig.eligible && (!data.approval_evidence || !data.country)) return json({error:"Market and approval evidence required"},400);
     const { score, reasons } = scoreLead({
       websiteCondition: data.website_condition,
       rating: data.rating,
@@ -490,20 +507,21 @@ export async function crmApi(request, env, pathname) {
           website_url, website_condition, contact_method, contact_value, source, source_url,
           rating, reviews_count, qualification_score, qualification_reasons, status,
           outreach_eligible, eligibility_basis, notes,
-          verified_at, source_lead_id, source_date_added, demo_url, quote_amount, legacy_status, listed_url, maps_url
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          approval_evidence, verified_at, source_lead_id, source_date_added, demo_url, quote_amount, legacy_status, listed_url, maps_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         now, now, data.business_name, normKey, data.city, data.country, data.niche,
         data.website_url, data.website_condition, data.contact_method, data.contact_value,
         data.source, data.source_url, data.rating, data.reviews_count,
         score, JSON.stringify(reasons), status, elig.eligible, elig.basis, data.notes,
-        elig.verifiedAt, data.source_lead_id, data.source_date_added, data.demo_url,
+        data.approval_evidence || "", elig.verifiedAt, data.source_lead_id, data.source_date_added, data.demo_url,
         data.quote_amount, data.legacy_status, data.listed_url, data.maps_url
       ).run();
 
       const created = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(res.meta.last_row_id).first();
       return json({ lead: created }, 201);
     } catch (err) {
+      if (String(err?.message || "").includes("Invalid recipient approval")) return json({error:"Recipient is blocked or requires historical review"},409);
       if (String(err?.message || "").includes("UNIQUE")) {
         return json({ error: "Duplicate lead identity or source_lead_id" }, 409);
       }
@@ -520,9 +538,16 @@ export async function crmApi(request, env, pathname) {
     const rawRows = parsed.rows;
     if (rawRows.length > 500) return json({ error: "Maximum 500 rows per import" }, 400);
 
+    const inputs = rawRows.map(mapCsvRow).map(row => validateLeadInput(row).data).filter(Boolean);
+    const keys = JSON.stringify(inputs.map(row => computeNormalizedKey(row.business_name,row.city,row.country)));
+    const ids = JSON.stringify(inputs.map(row => row.source_lead_id).filter(Boolean));
+    const contacts = JSON.stringify(inputs.map(row => row.contact_value).filter(Boolean));
     const existingLeads = await env.DB.prepare(
-      "SELECT normalized_key, contact_method, contact_value, source_lead_id FROM leads"
-    ).all();
+      `SELECT normalized_key,contact_method,contact_value,source_lead_id FROM leads
+       WHERE normalized_key IN (SELECT value FROM json_each(?))
+       OR source_lead_id IN (SELECT value FROM json_each(?))
+       OR contact_value IN (SELECT value FROM json_each(?))`
+    ).bind(keys,ids,contacts).all();
     const existingIdentity = new Set(
       existingLeads.results.map(r => `${r.normalized_key}::${r.contact_method}::${r.contact_value}`)
     );
@@ -532,7 +557,7 @@ export async function crmApi(request, env, pathname) {
     const existingContacts = new Set(
       existingLeads.results.filter(r => r.contact_value).map(r => `${r.contact_method}:${r.contact_value}`)
     );
-    const suppRows = await env.DB.prepare("SELECT channel, normalized_value FROM suppressions").all();
+    const suppRows = await env.DB.prepare("SELECT channel, normalized_value FROM suppressions WHERE normalized_value IN (SELECT value FROM json_each(?))").bind(contacts).all();
     const suppSet = new Set(suppRows.results.map(r => `${r.channel}:${r.normalized_value}`));
 
     const previewRows = [];
@@ -559,7 +584,7 @@ export async function crmApi(request, env, pathname) {
 
       if ((data.source_lead_id && existingSourceIds.has(data.source_lead_id)) || existingIdentity.has(identityKey)) {
         duplicates++;
-        previewRows.push({ row: i + 1, business_name: data.business_name, outcome: "duplicate", reason: "Matches existing lead identity" });
+        previewRows.push({ row: i + 1, business_name: data.business_name, outcome: "duplicate", reason: "Identity or source ID already present. Compare historical status and evidence before merging." });
         continue;
       }
       existingIdentity.add(identityKey);
@@ -611,7 +636,7 @@ export async function crmApi(request, env, pathname) {
 
     let inserted = 0;
     let skippedConcurrent = 0;
-    if (!dryRun && toInsert.length) {
+    if (!dryRun) {
       const now = new Date().toISOString();
       const stmt = env.DB.prepare(
         `INSERT OR IGNORE INTO leads (
@@ -622,16 +647,19 @@ export async function crmApi(request, env, pathname) {
           verified_at, source_lead_id, source_date_added, demo_url, quote_amount, legacy_status, listed_url, maps_url
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`
       );
-      const batchRes = await env.DB.batch(
-        toInsert.map(item => stmt.bind(
+      const inserts = toInsert.map(item => stmt.bind(
           now, now, item.business_name, item.normKey, item.city, item.country, item.niche,
           item.website_url, item.website_condition, item.contact_method, item.contact_value,
           item.source, item.source_url, item.rating, item.reviews_count,
           item.score, JSON.stringify(item.reasons), item.status, 0, item.basis, item.notes,
           item.source_lead_id, item.source_date_added, item.demo_url,
           item.quote_amount, item.legacy_status, item.listed_url, item.maps_url
-        ))
-      );
+        ));
+      const historicalRows = rawRows.filter(row => row.lead_id || row.gap_type || row.contact_handle);
+      const archive = env.DB.prepare(
+        "INSERT OR IGNORE INTO legacy_import_evidence(record_json,imported_at) SELECT value,? FROM json_each(?)"
+      ).bind(now,JSON.stringify(historicalRows.map(row=>JSON.stringify(row))));
+      const [,...batchRes] = await env.DB.batch([archive,...inserts]);
       for (const r of batchRes) {
         if (r.meta?.changes) inserted++;
         else skippedConcurrent++;
@@ -660,27 +688,30 @@ export async function crmApi(request, env, pathname) {
       const { data, error } = validateLeadInput(input, { partial: true });
       if (error) return json({ error }, 400);
 
-      let expectedVersion = null;
-      if (input.version !== undefined) {
-        if (!Number.isInteger(input.version) || input.version < 1) {
-          return json({ error: "Invalid version" }, 400);
-        }
-        expectedVersion = input.version;
-      }
-
+      if (!Number.isSafeInteger(input.version) || input.version < 1) return json({error:"Current version required"},400);
+      if (input.version !== existing.version) return json({error:"Stale lead version"},409);
       const merged = { ...existing, ...data };
+      const identityChanged = ["contact_method","contact_value","country"].some(key => merged[key] !== existing[key]);
+      if (identityChanged) {
+        merged.outreach_eligible = 0;
+        merged.eligibility_basis = "pending_review";
+        merged.approval_evidence = "";
+        merged.verified_at = "";
+      }
       const now = new Date().toISOString();
       const suppressed = await isContactSuppressed(env.DB, merged.contact_method, merged.contact_value);
       const elig = resolveEligibility({
-        requestedEligible: data.outreach_eligible !== undefined ? data.outreach_eligible : existing.outreach_eligible,
+        requestedEligible: merged.status === "Opted Out" ? 0 : merged.outreach_eligible,
         requestedBasis: data.eligibility_basis,
-        existingBasis: existing.eligibility_basis,
-        existingVerifiedAt: existing.verified_at,
+        existingBasis: merged.eligibility_basis,
+        existingVerifiedAt: merged.verified_at,
         contactValue: merged.contact_value,
         city: merged.city,
         suppressed,
         now
       });
+      if (elig.eligible && canonicalizeContact(merged.contact_method,merged.contact_value)!==merged.contact_value)
+        return json({error:"Normalize historical recipient before approval"},409);
       if (elig.error) return json({ error: elig.error }, 400);
 
       const { score, reasons } = scoreLead({
@@ -691,17 +722,19 @@ export async function crmApi(request, env, pathname) {
         niche: merged.niche
       });
 
+      if (!existing.outreach_eligible && elig.eligible && (!data.approval_evidence || !data.eligibility_basis))
+        return json({error:"Fresh approval evidence and basis required"},400);
       const status = elig.forceStatus || merged.status;
       const normKey = computeNormalizedKey(merged.business_name, merged.city, merged.country);
-      const versionClause = expectedVersion !== null ? " AND version = ?" : "";
+      if (elig.eligible && (!merged.country || !merged.approval_evidence)) return json({error:"Market and approval evidence required"},400);
       const bindParams = [
         now, merged.business_name, normKey, merged.city, merged.country,
         merged.niche, merged.website_url, merged.website_condition, merged.contact_method,
         merged.contact_value, merged.source_url, merged.rating, merged.reviews_count,
-        score, JSON.stringify(reasons), status, elig.eligible, elig.basis, elig.verifiedAt,
-        merged.notes, id
+        score, JSON.stringify(reasons), status, elig.eligible, elig.basis, elig.eligible ? elig.verifiedAt : "",
+        elig.eligible ? merged.approval_evidence : "", merged.notes, id, input.version
       ];
-      if (expectedVersion !== null) bindParams.push(expectedVersion);
+
 
       try {
         const res = await env.DB.prepare(
@@ -710,9 +743,9 @@ export async function crmApi(request, env, pathname) {
             niche = ?, website_url = ?, website_condition = ?, contact_method = ?,
             contact_value = ?, source_url = ?, rating = ?, reviews_count = ?,
             qualification_score = ?, qualification_reasons = ?, status = ?,
-            outreach_eligible = ?, eligibility_basis = ?, verified_at = ?, notes = ?,
+            outreach_eligible = ?, eligibility_basis = ?, verified_at = ?, approval_evidence = ?, notes = ?,
             version = version + 1
-           WHERE id = ?${versionClause}`
+           WHERE id = ? AND version = ?`
         ).bind(...bindParams).run();
 
         if (!res.meta?.changes) {
@@ -721,7 +754,8 @@ export async function crmApi(request, env, pathname) {
         const updated = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
         return json({ lead: updated });
       } catch (err) {
-        if (String(err?.message || "").includes("UNIQUE")) {
+        if (String(err?.message || "").includes("Invalid recipient approval")) return json({error:"Recipient is blocked or requires historical review"},409);
+      if (String(err?.message || "").includes("UNIQUE")) {
           return json({ error: "Duplicate lead identity" }, 409);
         }
         throw err;
@@ -757,20 +791,6 @@ export async function crmApi(request, env, pathname) {
        ON CONFLICT(channel, normalized_value) DO UPDATE SET reason = excluded.reason, notes = excluded.notes`
     ).bind(now, channel, normalized, reason, notes).run();
 
-    // H2: Immediately suppress matching leads (including Phone/WhatsApp equivalence)
-    if (channel === "All") {
-      await env.DB.prepare(
-        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ?, version = version + 1 WHERE contact_value = ?"
-      ).bind(now, normalized).run();
-    } else if (channel === "WhatsApp" || channel === "Phone") {
-      await env.DB.prepare(
-        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ?, version = version + 1 WHERE contact_method IN ('WhatsApp', 'Phone') AND contact_value = ?"
-      ).bind(now, normalized).run();
-    } else {
-      await env.DB.prepare(
-        "UPDATE leads SET outreach_eligible = 0, eligibility_basis = 'suppressed', status = 'Opted Out', updated_at = ?, version = version + 1 WHERE contact_method = ? AND contact_value = ?"
-      ).bind(now, channel, normalized).run();
-    }
     return json({ success: true }, 201);
   }
 
