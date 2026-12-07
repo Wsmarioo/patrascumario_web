@@ -3,6 +3,7 @@ import { regions, isRegion, resolveRegion } from "./regions.js";
 import { json, readJson, createInquiry, adminApi } from "./inquiries.js";
 import { crmApi } from "./crm.js";
 import { automationApi, runAutomationBatch } from "./automation.js";
+import { communicationsApi } from "./communications.js";
 import { canAccessAdmin, hasSameOrigin } from "./access.js";
 
 function safeDecode(value) {
@@ -114,6 +115,9 @@ async function serve(request, env, ctx) {
       }
       if (pathname.startsWith("/api/admin/automation") || pathname.startsWith("/api/admin/notifications")) {
         return automationApi(request, env, pathname);
+      }
+      if (pathname.startsWith("/api/admin/messages") || pathname.startsWith("/api/admin/discovery")) {
+        return communicationsApi(request, env, pathname);
       }
       return adminApi(request, env, pathname);
     }
