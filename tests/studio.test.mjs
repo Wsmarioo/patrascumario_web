@@ -430,3 +430,23 @@ test("browser dashboard and public site smoke test", { skip: !studio }, async ()
   }
   assert.ok(!adminHtml.includes('value="supervised"'));
 });
+
+test("opt-out racing a revision and import fences all subsequent reservations", {skip:!studio}, async()=>{
+  const send=async(path,method,payload)=>fetch(studio+"/api/admin/"+path,{method,headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
+  const created=await send("leads","POST",{business_name:"Concurrent shop",country:"GB",status:"Qualified",
+    contact_method:"WhatsApp",contact_value:"+44 7700 900721",outreach_eligible:true,
+    eligibility_basis:"manual_verified",approval_evidence:"Synthetic owner record"});
+  assert.equal(created.status,201);
+  const {lead}=await created.json();
+  const [suppression,edit,imported]=await Promise.all([
+    send("suppressions","POST",{channel:"All",value:"+44 (7700) 900721"}),
+    send("leads/"+lead.id,"PATCH",{version:lead.version,notes:"Concurrent edit"}),
+    send("leads/import","POST",{csv:"business_name,phone\nConcurrent import,447700900721",dryRun:false})
+  ]);
+  assert.equal(suppression.status,201);assert.ok([200,409].includes(edit.status));assert.equal(imported.status,200);
+  const page=await (await fetch(studio+"/api/admin/leads?q=447700900721")).json();
+  assert.equal(page.leads.length,2);
+  assert.ok(page.leads.every(row=>row.status==="Opted Out" && row.outreach_eligible===0));
+  const result=await (await send("automation/run","POST",{})).json();
+  assert.equal(result.processed,0);
+});

@@ -36,7 +36,9 @@ INSERT INTO migration_review(kind,record_id,evidence,resolution)
 SELECT 'suppression',id,json_object('channel',channel,'value',normalized_value,'reason',reason,'notes',notes),
  CASE WHEN channel IN ('Phone','WhatsApp','All') AND length(digits) BETWEEN 7 AND 15
  AND digits NOT GLOB '*[^0-9]*' AND digits NOT LIKE '0%' THEN 'canonical phone retained'
- WHEN channel IN ('Email','All') AND normalized_value LIKE '%@%.%' THEN 'canonical email retained'
+ WHEN channel IN ('Email','All') AND normalized_value LIKE '%@%.%'
+ AND trim(normalized_value) NOT GLOB '*[^!-~]*' AND normalized_value NOT LIKE '%/%'
+ AND normalized_value NOT LIKE '%:%' THEN 'canonical email retained'
  ELSE '' END FROM suppression_upgrade;
 INSERT OR IGNORE INTO suppressions(created_at,channel,normalized_value,reason,notes)
 SELECT created_at,channel,CASE WHEN r.resolution='canonical phone retained' THEN digits ELSE lower(trim(u.normalized_value)) END,
@@ -79,7 +81,7 @@ END;
 CREATE INDEX actions_by_type_day ON automation_actions(action_type,created_at);
 ALTER TABLE automation_actions ADD COLUMN recipient_key TEXT;
 CREATE UNIQUE INDEX actions_recipient_day ON automation_actions(substr(created_at,1,10),recipient_key) WHERE recipient_key IS NOT NULL;
-DROP TABLE daily_quotas;
+ALTER TABLE daily_quotas RENAME TO historical_daily_quotas;
 DROP TABLE automation_locks;
 ALTER TABLE notifications ADD COLUMN retry_at TEXT NOT NULL DEFAULT '';
 UPDATE notifications SET status='ambiguous' WHERE status IN ('failed','sending') OR (status='pending' AND attempts>0);
