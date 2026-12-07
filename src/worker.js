@@ -1,6 +1,16 @@
 import { regions, isRegion, resolveRegion } from "./regions.js";
 import { json, readJson, createInquiry, adminApi } from "./inquiries.js";
-import { canAccessAdmin } from "./access.js";
+import { crmApi } from "./crm.js";
+import { automationApi, runAutomationBatch } from "./automation.js";
+import { canAccessAdmin, hasSameOrigin } from "./access.js";
+
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
 
 function privateResponse(body, init = {}) {
   const headers = new Headers(init.headers);
@@ -90,11 +100,22 @@ async function serve(request, env, ctx) {
   if (pathname === "/api/inquiries" && method === "POST") {
     return createInquiry(request, env, ctx, state.region);
   }
+  const decodedPath = safeDecode(pathname);
+  if (decodedPath === null) return json({ error: "Invalid path" }, 400);
   if (pathname.startsWith("/admin") || pathname.startsWith("/api/admin") ||
-      /^\/+_admin(?:\/|$)/i.test(decodeURIComponent(pathname))) {
+      /^\/+_admin(?:\/|$)/i.test(decodedPath)) {
     // Keep the dashboard template inaccessible through its static URL.
     if (!await canAccessAdmin(request, env)) return json({ error: "Access required" }, 403);
-    if (pathname.startsWith("/api/admin")) return adminApi(request, env, pathname);
+    if (pathname.startsWith("/api/admin")) {
+      if (!hasSameOrigin(request)) return json({ error: "CSRF check failed" }, 403);
+      if (pathname.startsWith("/api/admin/leads") || pathname.startsWith("/api/admin/suppressions")) {
+        return crmApi(request, env, pathname);
+      }
+      if (pathname.startsWith("/api/admin/automation") || pathname.startsWith("/api/admin/notifications")) {
+        return automationApi(request, env, pathname);
+      }
+      return adminApi(request, env, pathname);
+    }
     if (!["/admin", "/admin/"].includes(pathname) || method !== "GET") return json({ error: "Not found" }, 404);
     const page = await env.ASSETS.fetch(new Request(origin + "/_admin/dashboard.html"));
     const response = privateResponse(page.body, { status: page.status, headers: page.headers });
@@ -113,5 +134,8 @@ export default {
       console.error("Studio request failed", error.name);
       return json({ error: "Service unavailable" }, 503);
     }
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runAutomationBatch(env, { trigger: "cron" }));
   }
 };
