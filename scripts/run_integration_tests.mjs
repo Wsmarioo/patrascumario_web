@@ -37,7 +37,22 @@ const persistDir = path.join(tmpDir, "state");
 const xdgDir = path.join(tmpDir, "xdg");
 fs.mkdirSync(xdgDir, { recursive: true });
 
-const env = { ...process.env, XDG_CONFIG_HOME: xdgDir, CI: "true" };
+// H1: Strip any production credentials/tokens from the test subprocess environment.
+const cleanEnv = { ...process.env };
+for (const secretKey of [
+  "NOTIFY_WEBHOOK_URL",
+  "WEB3FORMS_ACCESS_KEY",
+  "CF_ACCESS_AUD",
+  "CF_ACCESS_ISSUER",
+  "ADMIN_EMAIL",
+  "RATE_LIMIT_SALT",
+  "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_ACCOUNT_ID"
+]) {
+  delete cleanEnv[secretKey];
+}
+
+const env = { ...cleanEnv, XDG_CONFIG_HOME: xdgDir, CI: "true" };
 const wranglerBin = path.resolve("node_modules/.bin/wrangler");
 let devProc;
 
@@ -59,6 +74,9 @@ try {
       "--persist-to", persistDir,
       "--var", "LOCAL_DEV:true",
       "--var", "REQUIRE_CF_ACCESS:false",
+      "--var", "NOTIFY_WEBHOOK_URL:",
+      "--var", "WEB3FORMS_ACCESS_KEY:",
+      "--var", "RATE_LIMIT_SALT:test-isolated-salt",
       "--show-interactive-dev-session=false"
     ],
     { env, stdio: ["ignore", "pipe", "pipe"] }

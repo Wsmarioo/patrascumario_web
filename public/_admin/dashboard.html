@@ -187,10 +187,10 @@
           <select name="mode">
             <option value="dry_run">dry_run (no live sends)</option>
             <option value="paused">paused</option>
-            <option value="supervised">supervised</option>
           </select>
         </label>
         <label>Daily cap (1–100) <input name="daily_cap" type="number" min="1" max="100" required></label>
+        <label class="inline-check full"><input type="checkbox" name="owner_notifications_enabled"> Owner notifications enabled</label>
         <div class="actions full">
           <button type="submit" class="button primary">Save settings</button>
           <button type="button" id="auto-run-btn" class="button secondary">Run dry-run batch</button>
@@ -237,9 +237,19 @@
           <select name="website_condition">
             <option value="none">none</option>
             <option value="broken">broken</option>
+            <option value="social_only">social_only</option>
             <option value="poor_mobile">poor_mobile</option>
             <option value="adequate">adequate</option>
             <option value="unknown">unknown</option>
+          </select>
+        </label>
+        <label>Eligibility basis
+          <select name="eligibility_basis">
+            <option value="pending_review">pending_review</option>
+            <option value="b2b_verified">b2b_verified</option>
+            <option value="express_consent">express_consent</option>
+            <option value="inbound_request">inbound_request</option>
+            <option value="manual_verified">manual_verified</option>
           </select>
         </label>
         <label class="inline-check"><input type="checkbox" name="outreach_eligible"> Outreach eligible</label>

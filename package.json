@@ -8,7 +8,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "test": "node --test tests/*.test.mjs",
     "test:integration": "node scripts/run_integration_tests.mjs",
-    "check": "node --check src/worker.js src/regions.js src/inquiries.js src/access.js src/crm.js src/notifications.js src/automation.js public/script.js public/dashboard_script.js scripts/run_integration_tests.mjs"
+    "check": "node scripts/check_all_js.mjs"
   },
   "devDependencies": {
     "wrangler": "4.171.1"

@@ -177,37 +177,24 @@ const crmFilterNiche = document.querySelector("#crm-filter-niche");
 const crmFilterEligible = document.querySelector("#crm-filter-eligible");
 const crmSearch = document.querySelector("#crm-search");
 let crmLeads = [];
+let crmCounts = { total: 0, qualified: 0, eligible: 0, contacted: 0, converted: 0 };
 
 function updateCrmSummary() {
-  document.getElementById("crm-total").textContent = crmLeads.length;
-  document.getElementById("crm-qualified").textContent = crmLeads.filter(l => l.qualification_score >= 50).length;
-  document.getElementById("crm-eligible").textContent = crmLeads.filter(l => l.outreach_eligible === 1).length;
-  document.getElementById("crm-contacted").textContent = crmLeads.filter(l => l.status === "Contacted").length;
-  document.getElementById("crm-converted").textContent = crmLeads.filter(l => l.status === "Converted").length;
+  document.getElementById("crm-total").textContent = crmCounts.total;
+  document.getElementById("crm-qualified").textContent = crmCounts.qualified;
+  document.getElementById("crm-eligible").textContent = crmCounts.eligible;
+  document.getElementById("crm-contacted").textContent = crmCounts.contacted;
+  document.getElementById("crm-converted").textContent = crmCounts.converted;
 }
 
-function renderCrmLeads() {
+function renderCrmLeads(totalFiltered = crmLeads.length) {
   crmContainer.replaceChildren();
-  const q = crmSearch.value.trim().toLowerCase();
-  const st = crmFilterStatus.value;
-  const ni = crmFilterNiche.value;
-  const el = crmFilterEligible.value;
-
-  const filtered = crmLeads.filter(l => {
-    if (st && l.status !== st) return false;
-    if (ni && l.niche !== ni) return false;
-    if (el !== "" && String(l.outreach_eligible) !== el) return false;
-    if (q) {
-      const hay = [l.business_name, l.city, l.country, l.contact_value, l.notes].join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
-  crmFeedback.textContent = filtered.length ? `${filtered.length} lead(s) shown` : "No leads match this filter.";
+  crmFeedback.textContent = crmLeads.length
+    ? `Showing ${crmLeads.length} of ${totalFiltered} matching lead(s)`
+    : "No leads match this filter.";
   updateCrmSummary();
 
-  for (const lead of filtered) {
+  for (const lead of crmLeads) {
     const card = crmTemplate.content.firstElementChild.cloneNode(true);
     const find = sel => card.querySelector(sel);
     find("h2").textContent = lead.business_name;
@@ -236,6 +223,10 @@ function renderCrmLeads() {
     for (const s of crmStatuses) statusSel.add(new Option(s, s));
     statusSel.value = lead.status;
     form.elements.website_condition.value = lead.website_condition;
+    if (form.elements.eligibility_basis) {
+      const basisOpt = [...form.elements.eligibility_basis.options].some(o => o.value === lead.eligibility_basis);
+      form.elements.eligibility_basis.value = basisOpt ? lead.eligibility_basis : "pending_review";
+    }
     form.elements.outreach_eligible.checked = Boolean(lead.outreach_eligible);
     form.elements.notes.value = lead.notes || "";
     const rowStatus = find(".row-status");
@@ -248,8 +239,10 @@ function renderCrmLeads() {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
+            version: lead.version,
             status: statusSel.value,
             website_condition: form.elements.website_condition.value,
+            eligibility_basis: form.elements.eligibility_basis?.value,
             outreach_eligible: form.elements.outreach_eligible.checked,
             notes: form.elements.notes.value
           })
@@ -300,19 +293,25 @@ function renderCrmLeads() {
 async function loadCrmLeads() {
   crmFeedback.textContent = "Loading leads…";
   try {
-    const data = await api(crmLeadsEndpoint);
+    const params = new URLSearchParams({ limit: "100", offset: "0" });
+    if (crmFilterStatus.value) params.set("status", crmFilterStatus.value);
+    if (crmFilterNiche.value) params.set("niche", crmFilterNiche.value);
+    if (crmFilterEligible.value !== "") params.set("eligible", crmFilterEligible.value);
+    if (crmSearch.value.trim()) params.set("q", crmSearch.value.trim());
+    const data = await api(`${crmLeadsEndpoint}?${params.toString()}`);
     crmLeads = data.leads;
+    if (data.counts) crmCounts = data.counts;
     crmLoaded = true;
-    renderCrmLeads();
+    renderCrmLeads(data.total);
   } catch (err) {
     crmFeedback.textContent = `Could not load leads: ${err.message}`;
   }
 }
 
-for (const el of [crmFilterStatus, crmFilterNiche, crmFilterEligible, crmSearch]) {
-  el.addEventListener("input", renderCrmLeads);
-  el.addEventListener("change", renderCrmLeads);
+for (const el of [crmFilterStatus, crmFilterNiche, crmFilterEligible]) {
+  el.addEventListener("change", loadCrmLeads);
 }
+crmSearch.addEventListener("input", loadCrmLeads);
 
 const addLeadForm = document.querySelector("#add-lead-form");
 const addLeadStatus = document.querySelector("#add-lead-status");
@@ -496,6 +495,9 @@ async function loadAutomation() {
     document.getElementById("auto-last-at").textContent = st.last_run_at ? st.last_run_at.slice(0, 19).replace("T", " ") : "never";
     autoForm.elements.mode.value = st.mode || "dry_run";
     autoForm.elements.daily_cap.value = st.daily_cap || "10";
+    if (autoForm.elements.owner_notifications_enabled) {
+      autoForm.elements.owner_notifications_enabled.checked = st.owner_notifications_enabled !== "false";
+    }
 
     notificationsList.replaceChildren();
     for (const n of data.notifications || []) {
@@ -533,7 +535,8 @@ autoForm.addEventListener("submit", async event => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         mode: autoForm.elements.mode.value,
-        daily_cap: Number(autoForm.elements.daily_cap.value)
+        daily_cap: Number(autoForm.elements.daily_cap.value),
+        owner_notifications_enabled: Boolean(autoForm.elements.owner_notifications_enabled?.checked)
       })
     });
     autoStatus.textContent = "Settings saved.";
