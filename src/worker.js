@@ -116,7 +116,8 @@ async function serve(request, env, ctx) {
       if (pathname.startsWith("/api/admin/automation") || pathname.startsWith("/api/admin/notifications")) {
         return automationApi(request, env, pathname);
       }
-      if (pathname.startsWith("/api/admin/messages") || pathname.startsWith("/api/admin/discovery")) {
+      if (pathname.startsWith("/api/admin/messages") || pathname.startsWith("/api/admin/discovery") ||
+          pathname.startsWith("/api/admin/enrichment")) {
         return communicationsApi(request, env, pathname);
       }
       return adminApi(request, env, pathname);
