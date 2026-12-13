@@ -1,5 +1,6 @@
 const meta = name => document.querySelector('meta[name="' + name + '"]');
 const form = document.querySelector("form");
+const submitButton = form.querySelector('button[type="submit"]');
 const contact = form.elements.contact_value;
 const method = form.elements.contact_method;
 const contactLabel = document.querySelector("#contact-label");
@@ -75,13 +76,13 @@ async function setupRegions() {
     const response = await fetch("/api/regions");
     if (!response.ok) return;
     regions = await response.json();
-    if (!confirmed) {
+    if (!confirmed && !submitButton.disabled) {
       let saved;
       try { saved = localStorage.getItem("pm_region_v2"); } catch { /* Continue with edge selection. */ }
       if (saved && Object.hasOwn(regions, saved)) saveRegion(saved);
     }
     for (const picker of pickers) {
-      picker.disabled = false;
+      picker.disabled = submitButton.disabled;
       picker.addEventListener("change", () => saveRegion(picker.value));
     }
     document.querySelector("#confirm-region").addEventListener("click", () => saveRegion(region));
@@ -104,8 +105,7 @@ method.addEventListener("change", () => {
 });
 form.addEventListener("submit", async event => {
   event.preventDefault();
-  const button = form.querySelector('button[type="submit"]');
-  if (button.disabled) return;
+  if (submitButton.disabled) return;
   const show = (key, fallback) => {
     feedbackKey = key;
     feedback.textContent = regions?.[region].copy[key] || fallback;
@@ -124,6 +124,8 @@ form.addEventListener("submit", async event => {
   const body = JSON.stringify(Object.fromEntries(new FormData(form)));
   const controls = form.querySelectorAll(":enabled");
   for (const control of controls) control.disabled = true;
+  // Region selectors sit outside the form but determine the submitted offer.
+  for (const picker of pickers) picker.disabled = true;
   show("sending", "Sending your request…");
   try {
     const response = await fetch(form.action, {
@@ -145,6 +147,7 @@ form.addEventListener("submit", async event => {
     show("error", "The request could not be sent. Please try again or email me directly.");
   } finally {
     for (const control of controls) control.disabled = false;
+    if (regions) for (const picker of pickers) picker.disabled = false;
   }
 });
 
