@@ -34,6 +34,26 @@ const leads="/api/admin/leads";
 const approved={country:"GB",contact_method:"Email",status:"Qualified",outreach_eligible:true,
   eligibility_basis:"express_consent",approval_evidence:"Synthetic signed request #12"};
 
+test("the full upgrade preserves every inquiry field and accepts the original intake insert", () => {
+  const {sql} = fixture(1);
+  const intake = `INSERT INTO inquiries(created_at,region,business_name,listing_url,contact_method,contact_value)
+    VALUES ('2026-01-01','UK','Synthetic','https://example.test','Email','test@example.test')`;
+  sql.exec(intake);
+  sql.exec(`UPDATE inquiries SET id=42, country='RO', region='RO', business_name='Școala Test',
+    notes='Line one' || char(10) || 'Line two', status='Contacted', admin_notes='Owner review'`);
+  sql.exec(intake);
+  const rows = () => sql.prepare("SELECT * FROM inquiries ORDER BY id").all();
+  const before = rows();
+  for (const migration of migrations.slice(1)) sql.exec(migration);
+  assert.deepEqual(rows(), before);
+  sql.exec(intake);
+  assert.deepEqual(rows().slice(0, 2), before);
+  assert.equal(rows()[2].id, 44);
+  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(sql.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  sql.close();
+});
+
 test("upgrade preserves duplicates, history and old opt-outs across both 0005 histories",()=>{
   for(const oldIndexes of [true,false]){
     const {sql}=fixture(4);
@@ -44,6 +64,12 @@ test("upgrade preserves duplicates, history and old opt-outs across both 0005 hi
     sql.exec(migrations[4]);
     if(oldIndexes) sql.exec("CREATE UNIQUE INDEX idx_leads_identity ON leads(normalized_key,contact_method,contact_value); CREATE UNIQUE INDEX idx_leads_source_lead_id ON leads(source_lead_id) WHERE source_lead_id!=''");
     sql.exec(migrations[5]);
+    const optOuts = () => sql.prepare("SELECT * FROM suppressions ORDER BY id").all();
+    const preserved = optOuts();
+    assert.ok(preserved.length);
+    for (const migration of migrations.slice(6)) sql.exec(migration);
+    assert.deepEqual(optOuts(), preserved);
+    assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(), []);
     assert.deepEqual(sql.prepare("SELECT id,status,outreach_eligible FROM leads ORDER BY id").all().map(Object.values),[[1,'Opted Out',0],[2,'Opted Out',0]]);
     assert.equal(sql.prepare("SELECT count(*) n FROM migration_review WHERE kind='identity'").get().n,oldIndexes?0:2);
     assert.equal(sql.prepare("SELECT id FROM inquiries").get().id,1);
