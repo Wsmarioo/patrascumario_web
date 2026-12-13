@@ -106,6 +106,22 @@ function exercise() {
     edit.requestSubmit(); await wait();
     if (edit.isConnected || el("inquiries").querySelector("textarea").value !== "Keep this synthetic note") return;
 
+    // Saving a second inquiry must not discard a separate unfinished edit.
+    el("search").value = "Shop 12"; el("search").dispatchEvent(new Event("input")); await wait();
+    const draft = el("inquiries").querySelector("form");
+    draft.elements.admin_notes.value = "Still editing";
+    draft.elements.status.value = "Replied";
+    draft.elements.admin_notes.dispatchEvent(new Event("input", { bubbles: true }));
+    el("search").value = "Shop 124"; el("search").dispatchEvent(new Event("input")); await wait();
+    if (draft.isConnected || el("inquiries").children.length !== 1) return;
+    const other = el("inquiries").querySelector("form");
+    other.elements.admin_notes.value = "Another save";
+    other.requestSubmit(); await wait();
+    el("search").value = "Shop 12"; el("search").dispatchEvent(new Event("input")); await wait();
+    const refreshed = el("inquiries").querySelectorAll("form");
+    if (refreshed[0].elements.admin_notes.value !== "Still editing" || refreshed[0].elements.status.value !== "Replied") return;
+    if (rows[12].admin_notes || rows[12].status !== "New" || rows[124].admin_notes !== "Another save") return;
+
     document.querySelector("[data-tab=leads]").click(); await wait();
     el("crm-next").click(); await wait();
     if (el("crm-leads").children.length !== 25) return;

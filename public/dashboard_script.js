@@ -15,7 +15,8 @@ const container = document.querySelector("#inquiries");
 const filters = document.querySelector("#filters");
 const search = document.querySelector("#search");
 const feedback = document.querySelector("#admin-feedback");
-const cards = new Map();
+// Keep only unfinished inquiry forms in memory until saved or the page closes.
+const editingCards = new Map();
 let leads = [];
 let filter = "All";
 
@@ -92,7 +93,7 @@ async function loadInquiries(reset=false) {
   try {
     const data=await api(endpoint+"?"+params);
     if(!inquiryPages.accept(page,data.total)) return;
-    container.replaceChildren(); cards.clear(); leads=data.inquiries;
+    container.replaceChildren(); leads=data.inquiries;
     for(const lead of leads) renderLead(lead);
     for(const [id,value] of Object.entries(data.counts)) document.getElementById(id).textContent=value;
     feedback.textContent=leads.length+" shown of "+data.total;
@@ -100,6 +101,10 @@ async function loadInquiries(reset=false) {
 }
 
 function renderLead(lead) {
+  if (editingCards.has(lead.id)) {
+    container.append(editingCards.get(lead.id));
+    return;
+  }
   const card = template.content.firstElementChild.cloneNode(true);
   const find = selector => card.querySelector(selector);
   find("h2").textContent = lead.business_name;
@@ -123,6 +128,12 @@ function renderLead(lead) {
   for (const value of statuses) status.add(new Option(value, value));
   status.value = lead.status;
   notes.value = lead.admin_notes || "";
+  form.addEventListener("input", () => {
+    const changed = notes.value !== (lead.admin_notes || "") || status.value !== lead.status;
+    if (changed) editingCards.set(lead.id, card);
+    else editingCards.delete(lead.id);
+    localFeedback.textContent = changed ? "Unsaved changes" : "";
+  });
   find(".copy").addEventListener("click", async event => {
     const button = event.currentTarget;
     try {
@@ -137,6 +148,7 @@ function renderLead(lead) {
     const controls = [...form.elements];
     if (controls.some(control => control.disabled)) return;
     controls.forEach(control => { control.disabled = true; });
+    editingCards.set(lead.id, card);
     localFeedback.textContent = "Saving…";
     try {
       const result = await api(endpoint + "/" + lead.id, {
@@ -144,13 +156,13 @@ function renderLead(lead) {
         body: body ? JSON.stringify(body) : undefined
       });
       if (result.success !== true) throw new Error("Inquiry change unconfirmed");
+      editingCards.delete(lead.id);
       if (body) {
         Object.assign(lead, body);
         status.value = lead.status;
         localFeedback.textContent = "Saved";
       } else {
         leads = leads.filter(item => item.id !== lead.id);
-        cards.delete(lead.id);
         card.remove();
       }
       await loadInquiries();
@@ -168,7 +180,6 @@ function renderLead(lead) {
   find(".delete").addEventListener("click", () => {
     if (confirm("Permanently delete this inquiry?")) change("DELETE");
   });
-  cards.set(lead.id, card);
   container.append(card);
 }
 
