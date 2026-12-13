@@ -31,9 +31,19 @@ function exercise() {
     owner_notifications_enabled: "false", discovery_enabled: "false", enrichment_enabled: "false", gmail_sync_enabled: "false", ai_enabled: "false"
   };
 
+  const failedWrites = [
+    new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } }),
+    Response.json({ success: false }),
+    Response.json({ error: "Session expired" }, { status: 403 })
+  ];
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input, "https://fixture.test");
     const method = init.method || "GET";
+    if (url.pathname === "/api/admin/inquiries/125" && method === "PATCH") {
+      if (failedWrites.length) return failedWrites.shift();
+      Object.assign(rows[124], JSON.parse(init.body));
+      return Response.json({ success: true });
+    }
     if (url.pathname === "/api/admin/messages") {
       return Response.json({ messages, syncStates: [{ mailbox_id: "default_gmail", sync_status: "idle", history_cursor: "100", last_sync_at: "2026-12-07T20:00:00Z", last_error: "" }], aiSpend: { calls: 1, monthly_cost_usd: 0.0012 } });
     }
@@ -85,6 +95,17 @@ function exercise() {
     el("search").value = "Shop 124"; el("search").dispatchEvent(new Event("input")); await wait();
     if (el("inquiries").children.length !== 1) return;
 
+    const edit = el("inquiries").querySelector("form");
+    const notes = edit.elements.admin_notes;
+    notes.value = "Keep this synthetic note";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      edit.requestSubmit(); await wait();
+      if (!edit.isConnected || notes.disabled || notes.value !== "Keep this synthetic note") return;
+      if (!edit.querySelector(".row-status").textContent.includes("could not")) return;
+    }
+    edit.requestSubmit(); await wait();
+    if (edit.isConnected || el("inquiries").querySelector("textarea").value !== "Keep this synthetic note") return;
+
     document.querySelector("[data-tab=leads]").click(); await wait();
     el("crm-next").click(); await wait();
     if (el("crm-leads").children.length !== 25) return;
@@ -126,5 +147,5 @@ try {
     "--host-resolver-rules=MAP * ~NOTFOUND", "--user-data-dir=" + join(dir, "profile"), "--virtual-time-budget=4000",
     "--dump-dom", pathToFileURL(file).href], { maxBuffer: 12_000_000, encoding: "utf8", timeout: 30000 });
   assert.match(dom.slice(0, 2000), /data-audit="passed"/);
-  console.log("Dashboard pagination, totals, conversations, discovery/enrichment, and automation controls passed in Chromium.");
+  console.log("Dashboard inquiry save recovery, pagination, totals, conversations, discovery/enrichment, and automation controls passed in Chromium.");
 } finally { rmSync(dir, { recursive: true, force: true }); }

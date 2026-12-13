@@ -21,7 +21,9 @@ let filter = "All";
 
 async function api(url, options) {
   const response = await fetch(url, options);
-  const data = await response.json().catch(() => ({}));
+  // An expired Access session can return a sign-in page with HTTP 200.
+  const data = await response.json().catch(() => null);
+  if (!data || typeof data !== "object") throw new Error("Unexpected dashboard response");
   if (!response.ok) throw new Error(data.error || "Request failed");
   return data;
 }
@@ -137,10 +139,11 @@ function renderLead(lead) {
     controls.forEach(control => { control.disabled = true; });
     localFeedback.textContent = "Saving…";
     try {
-      await api(endpoint + "/" + lead.id, {
+      const result = await api(endpoint + "/" + lead.id, {
         method, headers: body ? { "content-type": "application/json" } : undefined,
         body: body ? JSON.stringify(body) : undefined
       });
+      if (result.success !== true) throw new Error("Inquiry change unconfirmed");
       if (body) {
         Object.assign(lead, body);
         status.value = lead.status;
@@ -152,7 +155,7 @@ function renderLead(lead) {
       }
       await loadInquiries();
     } catch {
-      localFeedback.textContent = "The change could not be saved. Try again.";
+      localFeedback.textContent = "We could not confirm the change. Check your session in another tab before retrying.";
     } finally {
       controls.forEach(control => { control.disabled = false; });
     }
