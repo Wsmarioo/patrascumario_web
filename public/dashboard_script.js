@@ -376,14 +376,32 @@ const csvCommitBtn = document.querySelector("#csv-commit-btn");
 const csvStatus = document.querySelector("#csv-status");
 const csvPreviewResults = document.querySelector("#csv-preview-results");
 
+let csvRevision = 0;
+let reviewedCsv = null;
+
+function invalidateCsvPreview() {
+  csvRevision++;
+  reviewedCsv = null;
+  csvCommitBtn.disabled = true;
+  csvPreviewResults.replaceChildren();
+  csvStatus.textContent = "";
+}
+
 csvFileInput.addEventListener("change", async () => {
   const file = csvFileInput.files?.[0];
   if (!file) return;
-  csvText.value = await file.text();
-  csvCommitBtn.disabled = true;
+  invalidateCsvPreview();
+  const revision = csvRevision;
+  csvText.value = "";
+  try {
+    const content = await file.text();
+    if (revision === csvRevision) csvText.value = content;
+  } catch {
+    if (revision === csvRevision) csvStatus.textContent = "Could not read the CSV file.";
+  }
 });
 
-csvText.addEventListener("input", () => { csvCommitBtn.disabled = true; });
+csvText.addEventListener("input", invalidateCsvPreview);
 
 function renderCsvPreview(data) {
   csvPreviewResults.replaceChildren();
@@ -419,35 +437,47 @@ function renderCsvPreview(data) {
 }
 
 csvPreviewBtn.addEventListener("click", async () => {
+  invalidateCsvPreview();
+  const revision = csvRevision;
+  const csv = csvText.value;
   csvStatus.textContent = "Previewing…";
-  csvCommitBtn.disabled = true;
   try {
     const data = await api(crmImportEndpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ csv: csvText.value, dryRun: true })
+      body: JSON.stringify({ csv, dryRun: true })
     });
+    if (revision !== csvRevision || csv !== csvText.value) return;
     renderCsvPreview(data);
     csvStatus.textContent = data.valid ? "Ready to import." : "No valid new rows.";
-    csvCommitBtn.disabled = data.valid === 0;
+    if (data.valid > 0) {
+      reviewedCsv = csv;
+      csvCommitBtn.disabled = false;
+    }
   } catch (err) {
-    csvStatus.textContent = err.message;
+    if (revision === csvRevision) csvStatus.textContent = err.message;
   }
 });
 
 csvCommitBtn.addEventListener("click", async () => {
+  if (reviewedCsv !== csvText.value) return invalidateCsvPreview();
+  const csv = reviewedCsv;
+  reviewedCsv = null;
+  csvFileInput.disabled = csvText.disabled = csvPreviewBtn.disabled = true;
   csvStatus.textContent = "Importing…";
   csvCommitBtn.disabled = true;
   try {
     const data = await api(crmImportEndpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ csv: csvText.value, dryRun: false })
+      body: JSON.stringify({ csv, dryRun: false })
     });
     csvStatus.textContent = `Imported ${data.inserted} lead(s).`;
     await loadCrmLeads();
   } catch (err) {
     csvStatus.textContent = err.message;
+  } finally {
+    csvFileInput.disabled = csvText.disabled = csvPreviewBtn.disabled = false;
   }
 });
 

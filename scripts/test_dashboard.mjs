@@ -36,9 +36,17 @@ function exercise() {
     Response.json({ success: false }),
     Response.json({ error: "Session expired" }, { status: 403 })
   ];
+  let finishPreview;
+  const imports = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input, "https://fixture.test");
     const method = init.method || "GET";
+    if (url.pathname === "/api/admin/leads/import") {
+      const {csv, dryRun} = JSON.parse(init.body);
+      if (dryRun) await new Promise(resolve => { finishPreview = resolve; });
+      else imports.push(csv);
+      return Response.json({valid:1, total:1, inserted:1, duplicates:0, invalid:0, suppressed:0, rows:[]});
+    }
     if (url.pathname === "/api/admin/inquiries/125" && method === "PATCH") {
       if (failedWrites.length) return failedWrites.shift();
       Object.assign(rows[124], JSON.parse(init.body));
@@ -123,6 +131,19 @@ function exercise() {
     if (rows[12].admin_notes || rows[12].status !== "New" || rows[124].admin_notes !== "Another save") return;
 
     document.querySelector("[data-tab=leads]").click(); await wait();
+    // A delayed preview must never authorize a different CSV.
+    const csv = el("csv-text"), confirmImport = el("csv-commit-btn");
+    csv.value = "business_name\nShop A";
+    el("csv-preview-btn").click();
+    csv.value = "business_name\nShop B";
+    csv.dispatchEvent(new Event("input"));
+    finishPreview(); await wait();
+    if (!confirmImport.disabled || el("csv-preview-results").textContent) return;
+    confirmImport.click();
+    if (imports.length) return;
+    el("csv-preview-btn").click(); finishPreview(); await wait();
+    confirmImport.click(); await wait();
+    if (imports.length !== 1 || imports[0] !== csv.value || csv.disabled || !confirmImport.disabled) return;
     el("crm-next").click(); await wait();
     if (el("crm-leads").children.length !== 25) return;
     el("crm-prev").click(); await wait();
