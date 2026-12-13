@@ -103,7 +103,7 @@ async function setupRegions() {
 }
 
 function clearFieldError() {
-  if (feedbackKey !== "phoneError" && feedbackKey !== "lengthError") return;
+  if (!["phoneError", "lengthError", "facebookError", "emailError"].includes(feedbackKey)) return;
   feedbackKey = "";
   feedback.textContent = "";
 }
@@ -131,8 +131,28 @@ form.addEventListener("submit", async event => {
     tooLong.focus();
     return;
   }
-  if (method.value === "WhatsApp") {
-    const phone = contact.value.trim();
+  const value = contact.value.trim();
+  if (method.value === "Facebook") {
+    let url;
+    try { url = new URL(value); } catch { /* Show the same hint for malformed links. */ }
+    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password ||
+        !/(^|\.)facebook\.com$|^fb\.me$/i.test(url.hostname)) {
+      show("facebookError", region === "RO"
+        ? "Introduceți linkul profilului sau paginii de Facebook de pe facebook.com sau fb.me."
+        : "Enter a Facebook profile or Page link from facebook.com or fb.me.");
+      contact.focus();
+      return;
+    }
+  } else if (method.value === "Email") {
+    if (value.length > 254 || !/^[^\s@?#&%]+@[^\s@?#&%]+\.[^\s@?#&%]+$/.test(value)) {
+      show("emailError", region === "RO"
+        ? "Introduceți o adresă de e-mail completă, de exemplu nume@example.com."
+        : "Enter a complete email address, such as name@example.com.");
+      contact.focus();
+      return;
+    }
+  } else if (method.value === "WhatsApp") {
+    const phone = value;
     if (!/^\+?[\d\s().-]+$/.test(phone) || !/^[1-9]\d{6,14}$/.test(phone.replace(/\D/g, ""))) {
       show("phoneError", region === "RO"
         ? "Introduceți numărul cu prefix internațional. Pentru România, înlocuiți primul 0 cu +40."

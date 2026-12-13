@@ -74,6 +74,8 @@ const US = {
   "emailValue": "Email address",
   "whatsappValue": "WhatsApp number with country code",
   "lengthError": "Shorten this field to 500 characters or fewer.",
+  "facebookError": "Enter a Facebook profile or Page link from facebook.com or fb.me.",
+  "emailError": "Enter a complete email address, such as name@example.com.",
   "phoneError": "Enter your WhatsApp number with a country code, such as +44 7700 900123.",
   "monthly": "$0/mo"
 };
@@ -173,6 +175,8 @@ const RO = {
   "emailValue": "Adresa de e-mail",
   "whatsappValue": "Numărul de WhatsApp cu prefix internațional",
   "lengthError": "Scurtați acest câmp la cel mult 500 de caractere.",
+  "facebookError": "Introduceți linkul profilului sau paginii de Facebook de pe facebook.com sau fb.me.",
+  "emailError": "Introduceți o adresă de e-mail completă, de exemplu nume@example.com.",
   "phoneError": "Introduceți numărul cu prefix internațional. Pentru România, înlocuiți primul 0 cu +40.",
   "monthly": "0 lei/lună"
 };
