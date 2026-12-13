@@ -1,8 +1,25 @@
 // Start a throwaway review instance without loading the checkout's secrets or production config.
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+// Keep the documented loopback address fixed. Never direct the reviewer to another app.
+const host = "127.0.0.1";
+const port = 8787;
+const probe = createServer();
+try {
+  await new Promise((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(port, host, resolve);
+  });
+  await new Promise(resolve => probe.close(resolve));
+} catch (error) {
+  if (error.code !== "EADDRINUSE") throw error;
+  console.error(`Review stopped. Port ${port} is already in use. Close the other local server and try again.`);
+  process.exit(1);
+}
 
 const wrangler = resolve("node_modules/wrangler/bin/wrangler.js");
 const config = JSON.parse(readFileSync("wrangler.local.json", "utf8"));
@@ -29,8 +46,8 @@ try {
   }
   run("d1", "migrations", "apply", "DB");
   if (process.exitCode) throw new Error("Local migration failed");
-  console.log("Review only at http://127.0.0.1:8787/ and /admin. First inquiry confirmation is deliberately lost.");
-  run("dev", "--ip", "127.0.0.1", "--port", "8787");
+  console.log("Wait for Wrangler’s Ready line before opening the review. The first inquiry confirmation is deliberately lost.");
+  run("dev", "--ip", host, "--port", String(port));
 } finally {
   rmSync(work, {recursive:true, force:true, maxRetries:3});
 }
