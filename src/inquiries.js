@@ -130,13 +130,20 @@ export async function createInquiry(request, env, ctx, inferredRegion) {
 
   // H3: Persist inquiry and notification outbox row atomically in one D1 batch
   if (env.DB) {
-    const dedupeKey = `inquiry:${crypto.randomUUID()}:created`;
-    await env.DB.batch([
+    // Reuse the atomic outbox marker on retries. Changed details are a new request.
+    const token = typeof input.submission_id === "string" &&
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.submission_id)
+      ? input.submission_id : crypto.randomUUID();
+    const bytes = new TextEncoder().encode(JSON.stringify([token, region, lead]));
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    const dedupeKey = "inquiry:" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("") + ":created";
+    const [insert] = await env.DB.batch([
       env.DB.prepare(
-        "INSERT INTO inquiries (created_at, region, country, business_name, listing_url, contact_method, contact_value, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(new Date().toISOString(), region, country, lead.business, lead.listing, lead.method, lead.contact, lead.notes),
+        "INSERT INTO inquiries (created_at, region, country, business_name, listing_url, contact_method, contact_value, notes) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE dedupe_key = ?)"
+      ).bind(new Date().toISOString(), region, country, lead.business, lead.listing, lead.method, lead.contact, lead.notes, dedupeKey),
       buildInquiryOutboxStatement(env.DB, { dedupeKey, label: lead.business })
     ]);
+    if (insert.meta.changes === 0) return json({ success: true }, 201);
     const work = dispatchNotificationByKey(env, dedupeKey).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(work);
     else await work;

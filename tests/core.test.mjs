@@ -139,6 +139,26 @@ test("reserved attempts, definite rejection, ambiguity, expiration and held back
   assert.equal(row("local").status,"dry_run");assert.equal(calls,3);
 });
 
+test("same submission creates one inquiry and one outbox event, while edits and new tokens remain distinct", async () => {
+  const env = fixture();
+  env.LOCAL_DEV = "true";
+  const body = { business: "Test", link: "https://example.test", contact_method: "Email",
+    contact_value: "test@example.test", submission_id: crypto.randomUUID() };
+  const post = changes => createInquiry(new Request("http://localhost", {
+    method: "POST", headers: {"content-type":"application/json"}, body: JSON.stringify({...body,...changes})
+  }), env, {}, "UK");
+  const count = table => env.sql.prepare("SELECT count(*) AS n FROM " + table).get().n;
+  const responses = await Promise.all([post(), post()]);
+  assert.deepEqual(responses.map(r => r.status), [201, 201]);
+  assert.equal(count("inquiries"), 1);
+  assert.equal(count("notifications"), 1);
+  await post({notes: "Corrected"});
+  await post({submission_id: crypto.randomUUID()});
+  assert.equal(count("inquiries"), 3);
+  assert.equal(count("notifications"), 3);
+  env.sql.close();
+});
+
 test("outbox failure rolls back intake and legacy contact ambiguity survives import",async()=>{
   const env=fixture();env.LOCAL_DEV="true";
   env.sql.exec("CREATE TRIGGER stop BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT,'outbox unavailable'); END");

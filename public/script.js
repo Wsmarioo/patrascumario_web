@@ -17,6 +17,7 @@ let region = meta("pm-region")?.content || "US";
 let confirmed = meta("pm-region-confirmed")?.content === "true";
 let feedbackKey = "";
 let retryAt = 0;
+let submissionId;
 
 function showRetryTime() {
   feedbackKey = "retryAfter";
@@ -162,7 +163,9 @@ form.addEventListener("submit", async event => {
     }
   }
   // Capture values before disabling controls. A delayed success resets only the submitted draft.
-  const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+  // A lost confirmation leaves the same submission available for a manual retry.
+  submissionId ??= crypto.randomUUID();
+  const body = JSON.stringify({ ...Object.fromEntries(new FormData(form)), submission_id: submissionId });
   const controls = form.querySelectorAll(":enabled");
   for (const control of controls) control.disabled = true;
   // Region selectors sit outside the form but determine the submitted offer.
@@ -187,13 +190,14 @@ form.addEventListener("submit", async event => {
     if (response.status !== 201 || (await response.json())?.success !== true) {
       throw new Error("Inquiry was not confirmed");
     }
+    submissionId = undefined;
     form.reset();
     form.elements.region.value = region;
     if (regions) method.value = regions[region].method;
     updateContact();
     show("success", "Your request has been sent.");
   } catch {
-    show("error", "The request could not be sent. Please try again or email me directly.");
+    show("error", "I couldn’t confirm receipt. Please retry here without changing the form, or email me directly.");
   } finally {
     for (const control of controls) control.disabled = false;
     if (regions) for (const picker of pickers) picker.disabled = false;

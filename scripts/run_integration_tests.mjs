@@ -40,7 +40,7 @@ fs.mkdirSync(xdgDir, { recursive: true });
 
 const testId = randomUUID();
 const project = process.cwd();
-const env = { PATH:process.env.PATH, HOME:tmpDir, XDG_CONFIG_HOME:xdgDir, CI:"true", WRANGLER_SEND_METRICS:"false" };
+const env = { PATH:process.env.PATH, HOME:tmpDir, XDG_CONFIG_HOME:xdgDir, CI:"true", WRANGLER_SEND_METRICS:"false", CLOUDFLARE_CF_FETCH_ENABLED:"false" };
 const wranglerBin = path.join(project,"node_modules/.bin/wrangler");
 for (const name of ["src","public","migrations","scripts","tests","package.json"]) {
   fs.cpSync(path.join(project,name),path.join(tmpDir,name),{recursive:true});

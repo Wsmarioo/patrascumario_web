@@ -1,0 +1,4 @@
+business_name,city,country,niche,website_condition,contact_method,contact_value,status,notes
+Lantern Test Barbers,Bristol,GB,barber,none,Email,lantern@example.test,Qualified,Fictional fixture A. Saturday walk-ins and beard trims. Requested a preview by email.
+Lantern Test Barbers,Bristol,GB,barber,none,Email,lantern@example.test,Qualified,Intentional duplicate of A.
+Quiet Test Cuts,Leeds,GB,barber,none,Email,quiet@example.test,Opted Out,Fictional fixture B. No contact.
