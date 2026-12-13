@@ -71,7 +71,8 @@ const US = {
   "method": "Preferred contact method",
   "facebookValue": "Facebook profile or Page link",
   "emailValue": "Email address",
-  "whatsappValue": "WhatsApp number",
+  "whatsappValue": "WhatsApp number with country code",
+  "phoneError": "Enter your WhatsApp number with a country code, such as +44 7700 900123.",
   "monthly": "$0/mo"
 };
 
@@ -167,7 +168,8 @@ const RO = {
   "method": "Metoda de contact preferată",
   "facebookValue": "Link către profilul sau pagina de Facebook",
   "emailValue": "Adresa de e-mail",
-  "whatsappValue": "Numărul de WhatsApp",
+  "whatsappValue": "Numărul de WhatsApp cu prefix internațional",
+  "phoneError": "Introduceți numărul cu prefix internațional. Pentru România, înlocuiți primul 0 cu +40.",
   "monthly": "0 lei/lună"
 };
 

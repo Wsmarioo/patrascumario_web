@@ -22,7 +22,7 @@ function updateContact(clearValue = false) {
   const label = regions?.[region].copy[config.key] || ({
     facebookValue: "Facebook profile or Page link",
     emailValue: "Email address",
-    whatsappValue: "WhatsApp number"
+    whatsappValue: "WhatsApp number with country code"
   })[config.key];
   contact.type = config.type;
   contact.autocomplete = config.autocomplete;
@@ -100,6 +100,16 @@ form.addEventListener("submit", async event => {
     feedbackKey = key;
     feedback.textContent = regions?.[region].copy[key] || fallback;
   };
+  if (method.value === "WhatsApp") {
+    const phone = contact.value.trim();
+    if (!/^\+?[\d\s().-]+$/.test(phone) || !/^[1-9]\d{6,14}$/.test(phone.replace(/\D/g, ""))) {
+      show("phoneError", region === "RO"
+        ? "Introduceți numărul cu prefix internațional. Pentru România, înlocuiți primul 0 cu +40."
+        : "Enter your WhatsApp number with a country code.");
+      contact.focus();
+      return;
+    }
+  }
   button.disabled = true;
   show("sending", "Sending your request…");
   try {
@@ -109,7 +119,10 @@ form.addEventListener("submit", async event => {
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
       signal: AbortSignal.timeout(20000)
     });
-    if (!response.ok) throw new Error("Submission failed");
+    // Only clear the visitor's details after the intake API confirms the save.
+    if (response.status !== 201 || (await response.json())?.success !== true) {
+      throw new Error("Inquiry was not confirmed");
+    }
     form.reset();
     form.elements.region.value = region;
     if (regions) method.value = regions[region].method;
