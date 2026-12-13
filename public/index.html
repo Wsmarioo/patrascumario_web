@@ -80,9 +80,9 @@
       <a class="contact-link card" href="mailto:bypatrascumario@gmail.com"><strong><span data-text="email">Email</span></strong>bypatrascumario@gmail.com</a>
       </div><form class="card inset" action="/api/inquiries" method="post">
         <label><span data-text="business">Business name</span><input name="business" maxlength="120" type="text" autocomplete="organization" required></label>
-        <label><span data-text="link">Google Maps or Facebook link</span><input name="link" maxlength="500" type="url" autocomplete="url" required></label>
+        <label><span data-text="link">Google Maps or Facebook link</span><input name="link" type="url" autocomplete="url" required></label>
         <label><span data-text="method">Preferred contact method</span><select name="contact_method" required><option value="Facebook">Facebook</option><option value="Email">Email</option><option value="WhatsApp">WhatsApp</option></select></label>
-        <label><span id="contact-label" data-text="facebookValue">Facebook profile or Page link</span><input name="contact_value" type="url" required maxlength="500" placeholder="Facebook profile or Page link"></label>
+        <label><span id="contact-label" data-text="facebookValue">Facebook profile or Page link</span><input name="contact_value" type="url" required placeholder="Facebook profile or Page link"></label>
         <label><span data-text="notes">Any notes or questions (optional)</span><textarea name="notes" rows="3" maxlength="1500"></textarea></label>
         <div hidden><label>Website<input name="website_hp" tabindex="-1" autocomplete="off"></label></div>
         <input type="hidden" name="region" value="US">

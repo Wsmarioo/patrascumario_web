@@ -92,15 +92,16 @@ async function setupRegions() {
   }
 }
 
-function clearPhoneError() {
-  if (feedbackKey !== "phoneError") return;
+function clearFieldError() {
+  if (feedbackKey !== "phoneError" && feedbackKey !== "lengthError") return;
   feedbackKey = "";
   feedback.textContent = "";
 }
 
-contact.addEventListener("input", clearPhoneError);
+form.elements.link.addEventListener("input", clearFieldError);
+contact.addEventListener("input", clearFieldError);
 method.addEventListener("change", () => {
-  clearPhoneError();
+  clearFieldError();
   updateContact(true);
 });
 form.addEventListener("submit", async event => {
@@ -110,6 +111,15 @@ form.addEventListener("submit", async event => {
     feedbackKey = key;
     feedback.textContent = regions?.[region].copy[key] || fallback;
   };
+  // Native maxlength silently cuts pasted URLs, potentially changing the destination.
+  const tooLong = [form.elements.link, contact].find(input => input.value.trim().length > 500);
+  if (tooLong) {
+    show("lengthError", region === "RO"
+      ? "Scurtați acest câmp la cel mult 500 de caractere."
+      : "Shorten this field to 500 characters or fewer.");
+    tooLong.focus();
+    return;
+  }
   if (method.value === "WhatsApp") {
     const phone = contact.value.trim();
     if (!/^\+?[\d\s().-]+$/.test(phone) || !/^[1-9]\d{6,14}$/.test(phone.replace(/\D/g, ""))) {

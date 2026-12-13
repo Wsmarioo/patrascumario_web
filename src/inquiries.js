@@ -33,7 +33,8 @@ export async function readJson(request, maxBytes = 16384) {
 }
 
 function field(value, max) {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.length > max ? null : text;
 }
 
 function webUrl(value) {
@@ -51,7 +52,8 @@ export function validateInquiry(input) {
   const listing = webUrl(field(input.link, 500));
   const method = input.contact_method;
   let contact = field(input.contact_value, 500);
-  if (!business || !listing || !methods.has(method)) return null;
+  const notes = field(input.notes, 1500);
+  if (!business || !listing || !contact || notes === null || !methods.has(method)) return null;
   if (method === "Facebook") {
     const url = webUrl(contact);
     if (!url || !/(^|\.)facebook\.com$|^fb\.me$/i.test(url.hostname)) return null;
@@ -63,7 +65,7 @@ export function validateInquiry(input) {
     contact = contact.replace(/\D/g, "");
     if (!/^[1-9]\d{6,14}$/.test(contact)) return null;
   }
-  return { business, listing: listing.href, method, contact, notes: field(input.notes, 1500) };
+  return { business, listing: listing.href, method, contact, notes };
 }
 
 async function rateLimitKey(request, env) {
@@ -185,12 +187,13 @@ export async function adminApi(request, env, pathname) {
   }
   if (Number.isSafeInteger(id) && request.method === "PATCH") {
     const input = await readJson(request);
-    if (!input || !statuses.has(input.status) || typeof input.admin_notes !== "string") {
+    const notes = field(input?.admin_notes, 2000);
+    if (!input || !statuses.has(input.status) || typeof input.admin_notes !== "string" || notes === null) {
       return json({ error: "Invalid status or notes" }, 400);
     }
     // M8: Manual status changes in dashboard do not emit fake inbound reply_received events.
     const result = await env.DB.prepare("UPDATE inquiries SET status = ?, admin_notes = ? WHERE id = ?")
-      .bind(input.status, field(input.admin_notes, 2000), id).run();
+      .bind(input.status, notes, id).run();
     return result.meta.changes ? json({ success: true }) : json({ error: "Inquiry not found" }, 404);
   }
   if (Number.isSafeInteger(id) && request.method === "DELETE") {

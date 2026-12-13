@@ -56,6 +56,19 @@ test("inquiry checks reject honeypots and unsafe links, and normalize a phone", 
   assert.equal((await worker.fetch(spam, {}, {})).status, 400);
 });
 
+test("inquiries preserve boundary values and reject oversized fields without clipping", () => {
+  const link = "https://www.facebook.com/".padEnd(500, "x");
+  const valid = { ...fixture, link, business: "a".repeat(120), notes: "ș".repeat(1500),
+    contact_method: "Facebook", contact_value: link };
+  const saved = validateInquiry(valid);
+  assert.equal(saved.listing, link);
+  assert.equal(saved.contact, link);
+  assert.equal(saved.notes, valid.notes);
+  for (const key of ["link", "business", "contact_value", "notes"]) {
+    assert.equal(validateInquiry({ ...valid, [key]: valid[key] + "x" }), null, key);
+  }
+});
+
 test("admin rejects a forged identity header even with the allowlisted email", async () => {
   const request = new Request("https://studio.test/admin", {
     headers: { "Cf-Access-Authenticated-User-Email": "admin@example.com" }
@@ -212,6 +225,9 @@ test("D1 create, list, patch and delete round trip", { skip: !studio }, async ()
   assert.equal(lead.status, "New");
   try {
     assert.equal((await request(endpoint + "/" + lead.id, "PATCH", { status: "Won", admin_notes: "Verified" })).status, 200);
+    assert.equal((await request(endpoint + "/" + lead.id, "PATCH", {
+      status: "Archived", admin_notes: "x".repeat(2001)
+    })).status, 400);
     const updated = (await (await fetch(endpoint)).json()).inquiries.find(item => item.id === lead.id);
     assert.equal(updated.status, "Won");
     assert.equal(updated.admin_notes, "Verified");
