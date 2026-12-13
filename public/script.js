@@ -16,6 +16,15 @@ const methods = {
 let region = meta("pm-region")?.content || "US";
 let confirmed = meta("pm-region-confirmed")?.content === "true";
 let feedbackKey = "";
+let retryAt = 0;
+
+function showRetryTime() {
+  feedbackKey = "retryAfter";
+  const label = regions?.[region].copy.retryAfter || (region === "RO"
+    ? "Prea multe încercări. Scrieți-mi prin e-mail sau încercați din nou după ora"
+    : "Too many attempts. Email me directly or try again after");
+  feedback.textContent = label + " " + new Date(retryAt).toLocaleTimeString() + ".";
+}
 let regions;
 
 function updateContact(clearValue = false) {
@@ -55,7 +64,8 @@ function applyRegion(next) {
   if (!contact.value) method.value = config.method;
   updateContact();
   form.elements.region.value = next;
-  if (feedbackKey) feedback.textContent = config.copy[feedbackKey];
+  if (feedbackKey === "retryAfter") showRetryTime();
+  else if (feedbackKey) feedback.textContent = config.copy[feedbackKey];
 }
 
 function saveRegion(next) {
@@ -107,6 +117,7 @@ method.addEventListener("change", () => {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (submitButton.disabled) return;
+  if (Date.now() < retryAt) return showRetryTime();
   const show = (key, fallback) => {
     feedbackKey = key;
     feedback.textContent = regions?.[region].copy[key] || fallback;
@@ -144,6 +155,14 @@ form.addEventListener("submit", async event => {
       body,
       signal: AbortSignal.timeout(20000)
     });
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get("Retry-After"));
+      // The intake API uses a 15-minute window. Ignore invalid or unexpected delays.
+      if (Number.isInteger(seconds) && seconds > 0 && seconds <= 900) {
+        retryAt = Date.now() + seconds * 1000;
+        return showRetryTime();
+      }
+    }
     // Only clear the visitor's details after the intake API confirms the save.
     if (response.status !== 201 || (await response.json())?.success !== true) {
       throw new Error("Inquiry was not confirmed");
