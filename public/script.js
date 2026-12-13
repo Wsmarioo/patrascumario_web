@@ -91,7 +91,17 @@ async function setupRegions() {
   }
 }
 
-method.addEventListener("change", () => updateContact(true));
+function clearPhoneError() {
+  if (feedbackKey !== "phoneError") return;
+  feedbackKey = "";
+  feedback.textContent = "";
+}
+
+contact.addEventListener("input", clearPhoneError);
+method.addEventListener("change", () => {
+  clearPhoneError();
+  updateContact(true);
+});
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const button = form.querySelector('button[type="submit"]');
@@ -110,13 +120,16 @@ form.addEventListener("submit", async event => {
       return;
     }
   }
-  button.disabled = true;
+  // Capture values before disabling controls. A delayed success resets only the submitted draft.
+  const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+  const controls = form.querySelectorAll(":enabled");
+  for (const control of controls) control.disabled = true;
   show("sending", "Sending your request…");
   try {
     const response = await fetch(form.action, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      body,
       signal: AbortSignal.timeout(20000)
     });
     // Only clear the visitor's details after the intake API confirms the save.
@@ -131,7 +144,7 @@ form.addEventListener("submit", async event => {
   } catch {
     show("error", "The request could not be sent. Please try again or email me directly.");
   } finally {
-    button.disabled = false;
+    for (const control of controls) control.disabled = false;
   }
 });
 
