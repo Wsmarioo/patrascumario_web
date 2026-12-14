@@ -579,6 +579,20 @@ export async function crmApi(request, env, pathname) {
         previewRows.push({ row: i + 1, business_name: mapped.business_name, outcome: "invalid", reason: error });
         continue;
       }
+      const isPhoneEquiv = data.contact_method === "WhatsApp" || data.contact_method === "Phone";
+      const isSupp = Boolean(
+        data.contact_value && (
+          suppSet.has(`${data.contact_method}:${data.contact_value}`) ||
+          suppSet.has(`All:${data.contact_value}`) ||
+          (isPhoneEquiv && (suppSet.has(`WhatsApp:${data.contact_value}`) || suppSet.has(`Phone:${data.contact_value}`)))
+        )
+      );
+      // An explicit opt-out must be reconciled before deduplication can hide it.
+      // Preview and commit both use the existing suppression registry, without writing to it.
+      if (mapped.status === "Opted Out" && !isSupp) {
+        return json({ error: `CSV data row ${i + 1} is marked Opted Out. Verify the contact and add it in Suppressions before previewing again.` }, 409);
+      }
+
       const normKey = computeNormalizedKey(data.business_name, data.city, data.country);
       const identityKey = `${normKey}::${data.contact_method}::${data.contact_value}`;
 
@@ -594,14 +608,6 @@ export async function crmApi(request, env, pathname) {
       const sharedContact = Boolean(contactKey && existingContacts.has(contactKey));
       if (contactKey) existingContacts.add(contactKey);
 
-      const isPhoneEquiv = data.contact_method === "WhatsApp" || data.contact_method === "Phone";
-      const isSupp = Boolean(
-        data.contact_value && (
-          suppSet.has(`${data.contact_method}:${data.contact_value}`) ||
-          suppSet.has(`All:${data.contact_value}`) ||
-          (isPhoneEquiv && (suppSet.has(`WhatsApp:${data.contact_value}`) || suppSet.has(`Phone:${data.contact_value}`)))
-        )
-      );
       const excluded = isExcludedCity(data.city);
       const { score, reasons } = scoreLead({
         websiteCondition: data.website_condition,
