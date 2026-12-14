@@ -48,7 +48,7 @@ function exercise() {
     const url = new URL(input, "https://fixture.test");
     const method = init.method || "GET";
     if (url.pathname === "/api/admin/leads/2" && method === "PATCH") {
-      Object.assign(rows[1], {status: JSON.parse(init.body).status, outreach_eligible: 0});
+      Object.assign(rows[1], JSON.parse(init.body), {outreach_eligible: 0});
       return Response.json({lead: rows[1]});
     }
     if (url.pathname === "/api/admin/leads/import") {
@@ -158,6 +158,15 @@ function exercise() {
     if (el("crm-leads").children.length !== 25) return;
     el("crm-prev").click(); await wait();
     if (el("crm-leads").children.length !== 100) return;
+
+    // A pending save must not accept edits that its refresh will discard.
+    const pending = el("crm-leads").children[1].querySelector("form");
+    pending.elements.notes.value = "Keep my note";
+    pending.requestSubmit();
+    if (!pending.elements.notes.disabled || !pending.querySelector('[type=submit]').disabled) return;
+    await wait();
+    const savedNote = el("crm-leads").children[1].querySelector("[name=notes]");
+    if (pending.isConnected || savedNote.disabled || savedNote.value !== "Keep my note") return;
 
     // A status opt-out must notify other tabs just like the Suppress button.
     for (const status of ["Qualified", "Opted Out"]) {

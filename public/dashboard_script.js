@@ -268,6 +268,9 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
 
     form.addEventListener("submit", async event => {
       event.preventDefault();
+      const controls = [...form.elements];
+      if (controls.some(control => control.disabled)) return;
+      controls.forEach(control => { control.disabled = true; });
       rowStatus.textContent = "Saving…";
       try {
         const res = await api(`${crmLeadsEndpoint}/${lead.id}`, {
@@ -289,6 +292,9 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
         await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
+      } finally {
+        // A suppression in another tab can invalidate this card during the save.
+        if (!card.dataset.invalidated) controls.forEach(control => { control.disabled = false; });
       }
     });
 
@@ -339,6 +345,7 @@ function invalidateApprovals() {
   document.getElementById("crm-eligible").textContent = "—";
   crmFeedback.textContent = "Suppression changed. Copy any unsaved notes, then reopen Leads before contacting anyone.";
   for (const card of crmContainer.children) {
+    card.dataset.invalidated = "true";
     card.querySelector(".crm-elig").textContent = "Recheck before contact";
     const approval = card.querySelector("[name=outreach_eligible]");
     approval.checked = false;
