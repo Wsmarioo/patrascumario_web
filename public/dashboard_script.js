@@ -283,6 +283,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
             notes: form.elements.notes.value
           })
         });
+        if (res.lead.status === "Opted Out" && lead.status !== "Opted Out") suppressionSaved();
         Object.assign(lead, res.lead);
         rowStatus.textContent = "Saved";
         await loadCrmLeads();

@@ -19,6 +19,8 @@ function exercise() {
   }));
   // Simulate a same-origin tab receiving an opt-out signal in the offline fixture.
   const updates = new EventTarget();
+  const signals = [];
+  updates.postMessage = message => signals.push(message);
   globalThis.BroadcastChannel = class { constructor() { return updates; } };
   rows[0].outreach_eligible = 1;
   const messages = [
@@ -45,6 +47,10 @@ function exercise() {
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input, "https://fixture.test");
     const method = init.method || "GET";
+    if (url.pathname === "/api/admin/leads/2" && method === "PATCH") {
+      Object.assign(rows[1], {status: JSON.parse(init.body).status, outreach_eligible: 0});
+      return Response.json({lead: rows[1]});
+    }
     if (url.pathname === "/api/admin/leads/import") {
       const {csv, dryRun} = JSON.parse(init.body);
       if (dryRun) await new Promise(resolve => { finishPreview = resolve; });
@@ -153,6 +159,14 @@ function exercise() {
     el("crm-prev").click(); await wait();
     if (el("crm-leads").children.length !== 100) return;
 
+    // A status opt-out must notify other tabs just like the Suppress button.
+    for (const status of ["Qualified", "Opted Out"]) {
+      const card = el("crm-leads").children[1];
+      card.querySelector("[name=status]").value = status;
+      card.querySelector('button[type="submit"]').click(); await wait();
+      if (rows[1].status !== status || signals.length !== Number(status === "Opted Out")) return;
+    }
+    if (signals[0] !== "refresh") return;
     const first = el("crm-leads").firstElementChild;
     if (first.querySelector(".crm-elig").textContent !== "Eligible") return;
     first.querySelector("[name=notes]").value = "Unfinished";
