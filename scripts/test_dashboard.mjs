@@ -60,7 +60,12 @@ function exercise() {
     if (url.pathname === "/api/admin/leads/import") {
       const {csv, dryRun} = JSON.parse(init.body);
       if (dryRun) await new Promise(resolve => { finishPreview = resolve; });
-      else imports.push(csv);
+      else {
+        imports.push(csv);
+        return Response.json({valid:1, total:1, inserted:1, duplicates:0, invalid:0, suppressed:1, rows:[
+          {row:1, business_name:"Shop B", outcome:"suppressed", status:"Opted Out"}
+        ]});
+      }
       return Response.json({valid:1, total:1, inserted:1, duplicates:0, invalid:0, suppressed:0, rows:[
         {row:1, business_name:"Shop B", outcome:"valid_shared_contact", status:"Contacted", reason:"Shares contact with another business"}
       ]});
@@ -164,6 +169,8 @@ function exercise() {
     if (!preview.includes("Contacted") || !preview.includes("Shares contact with another business")) return;
     confirmImport.click(); await wait();
     if (imports.length !== 1 || imports[0] !== csv.value || csv.disabled || !confirmImport.disabled) return;
+    const finalRows = el("csv-preview-results").textContent;
+    if (!finalRows.includes("Suppressed: 1") || !finalRows.includes("Opted Out") || finalRows.includes("Contacted")) return;
     el("crm-next").click(); await wait();
     if (el("crm-leads").children.length !== 25) return;
     el("crm-prev").click(); await wait();

@@ -553,6 +553,8 @@ csvCommitBtn.addEventListener("click", async () => {
   const csv = reviewedCsv;
   reviewedCsv = null;
   csvFileInput.disabled = csvText.disabled = csvPreviewBtn.disabled = true;
+  // Suppressions and duplicates can change after preview. Discard the old results.
+  csvPreviewResults.replaceChildren();
   csvStatus.textContent = "Importing…";
   csvCommitBtn.disabled = true;
   try {
@@ -561,6 +563,7 @@ csvCommitBtn.addEventListener("click", async () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ csv, dryRun: false })
     });
+    renderCsvPreview(data);
     csvStatus.textContent = `Imported ${data.inserted} lead(s).`;
     await loadCrmLeads();
   } catch (err) {
