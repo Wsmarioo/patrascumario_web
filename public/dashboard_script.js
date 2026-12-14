@@ -289,6 +289,8 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       const controls = [...form.elements];
       if (controls.some(control => control.disabled)) return;
       controls.forEach(control => { control.disabled = true; });
+      const withdrawing = statusSel.value === "Opted Out" ||
+        (lead.outreach_eligible && !form.elements.outreach_eligible.checked);
       rowStatus.textContent = "Saving…";
       try {
         const res = await api(`${crmLeadsEndpoint}/${lead.id}`, {
@@ -311,7 +313,10 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
         rowStatus.textContent = "Saved";
         await loadCrmLeads();
       } catch (err) {
-        // Separate browser sessions cannot receive notifications from other browsers.
+        if (withdrawing && unconfirmedWrite(err)) {
+          rowStatus.textContent = approvalWarning(err);
+          return;
+        }
         if (err.status === 409 || err.status === 404) invalidateApprovals();
         rowStatus.textContent = err.message;
       } finally {
@@ -328,12 +333,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       if (!confirm(`Suppress ${lead.contact_method}: ${lead.contact_value}?`)) return;
       rowStatus.textContent = "Suppressing…";
       try {
-        await api(suppressionsEndpoint, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ channel: lead.contact_method, value: lead.contact_value, reason: "opt_out" })
-        });
-        notifyApprovalChange();
+        await saveSuppression({ channel: lead.contact_method, value: lead.contact_value, reason: "opt_out" });
         await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
@@ -382,6 +382,31 @@ suppressionUpdates?.addEventListener("message", invalidateApprovals);
 function notifyApprovalChange() {
   invalidateApprovals();
   suppressionUpdates?.postMessage("refresh");
+}
+
+// A lost response can follow a committed write. Never infer permission from it.
+function unconfirmedWrite(err) {
+  return !err.status || err.status >= 500;
+}
+
+function approvalWarning(err) {
+  notifyApprovalChange();
+  return `Save unconfirmed. Recheck before contact. ${err.message}`;
+}
+
+async function saveSuppression(payload) {
+  try {
+    const result = await api(suppressionsEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (result.success !== true) throw new Error("Missing suppression confirmation");
+  } catch (err) {
+    if (unconfirmedWrite(err)) throw new Error(approvalWarning(err));
+    throw err;
+  }
+  notifyApprovalChange();
 }
 
 async function loadCrmLeads(reset=false) {
@@ -587,14 +612,9 @@ suppForm.addEventListener("submit", async event => {
   suppFormStatus.textContent = "Saving…";
   try {
     const payload = Object.fromEntries(new FormData(suppForm));
-    await api(suppressionsEndpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload)
-    });
+    await saveSuppression(payload);
     suppForm.reset();
     suppFormStatus.textContent = "Suppression added.";
-    notifyApprovalChange();
     await loadSuppressions();
   } catch (err) {
     suppFormStatus.textContent = err.message;

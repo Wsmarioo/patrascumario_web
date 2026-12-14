@@ -47,6 +47,9 @@ function exercise() {
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input, "https://fixture.test");
     const method = init.method || "GET";
+    if (url.pathname === "/api/admin/suppressions" && method === "POST") {
+      throw new TypeError("Failed to fetch");
+    }
     if (url.pathname === "/api/admin/leads/1" && method === "PATCH") {
       return Response.json({error:"Stale lead version"}, {status:409});
     }
@@ -220,6 +223,15 @@ function exercise() {
     revoke.elements.outreach_eligible.checked = false;
     revoke.requestSubmit(); await wait();
     if (signals.length !== 2 || signals[1] !== "refresh") return;
+
+    // A lost suppression receipt must invalidate approvals without claiming success.
+    const suppression = el("add-suppression-form");
+    suppression.elements.value.value = "lost@example.test";
+    suppression.requestSubmit(); await wait();
+    if (signals.length !== 3 || signals[2] !== "refresh" ||
+        !el("suppression-form-status").textContent.includes("Save unconfirmed") ||
+        suppression.elements.value.value !== "lost@example.test" ||
+        el("crm-eligible").textContent !== "—") return;
 
     // Exercise Conversations & Draft review
     document.querySelector("[data-tab=conversations]").click(); await wait();
