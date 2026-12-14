@@ -512,7 +512,9 @@ function renderCsvPreview(data) {
   const tbody = document.createElement("tbody");
   for (const r of data.rows) {
     const tr = document.createElement("tr");
-    for (const val of [r.row, r.business_name || "—", r.outcome, r.score ?? "—", r.reason || r.status || ""]) {
+    const details = r.status && r.reason && r.reason !== r.status
+      ? `${r.status} · ${r.reason}` : r.reason || r.status || "";
+    for (const val of [r.row, r.business_name || "—", r.outcome, r.score ?? "—", details]) {
       const td = document.createElement("td");
       td.textContent = String(val);
       tr.append(td);

@@ -61,7 +61,9 @@ function exercise() {
       const {csv, dryRun} = JSON.parse(init.body);
       if (dryRun) await new Promise(resolve => { finishPreview = resolve; });
       else imports.push(csv);
-      return Response.json({valid:1, total:1, inserted:1, duplicates:0, invalid:0, suppressed:0, rows:[]});
+      return Response.json({valid:1, total:1, inserted:1, duplicates:0, invalid:0, suppressed:0, rows:[
+        {row:1, business_name:"Shop B", outcome:"valid_shared_contact", status:"Contacted", reason:"Shares contact with another business"}
+      ]});
     }
     if (url.pathname === "/api/admin/inquiries/125" && method === "PATCH") {
       if (failedWrites.length) return failedWrites.shift();
@@ -158,6 +160,8 @@ function exercise() {
     confirmImport.click();
     if (imports.length) return;
     el("csv-preview-btn").click(); finishPreview(); await wait();
+    const preview = el("csv-preview-results").textContent;
+    if (!preview.includes("Contacted") || !preview.includes("Shares contact with another business")) return;
     confirmImport.click(); await wait();
     if (imports.length !== 1 || imports[0] !== csv.value || csv.disabled || !confirmImport.disabled) return;
     el("crm-next").click(); await wait();
