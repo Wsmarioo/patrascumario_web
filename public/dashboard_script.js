@@ -211,6 +211,8 @@ const crmFilterNiche = document.querySelector("#crm-filter-niche");
 const crmFilterEligible = document.querySelector("#crm-filter-eligible");
 const crmSearch = document.querySelector("#crm-search");
 let crmLeads = [];
+// Keep only unsaved note text across list refreshes. Always render fresh approval fields.
+const leadNoteDrafts = new Map();
 let crmCounts = { total: 0, qualified: 0, eligible: 0, contacted: 0, converted: 0 };
 
 function updateCrmSummary() {
@@ -263,8 +265,24 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
     }
     form.elements.approval_evidence.value = lead.approval_evidence || "";
     form.elements.outreach_eligible.checked = Boolean(lead.outreach_eligible);
-    form.elements.notes.value = lead.notes || "";
+    const notes = form.elements.notes;
     const rowStatus = find(".row-status");
+    const draft = leadNoteDrafts.get(lead.id);
+    notes.value = lead.notes || "";
+    if (draft && draft.text === notes.value) {
+      leadNoteDrafts.delete(lead.id);
+    } else if (draft && draft.version === lead.version) {
+      notes.value = draft.text;
+      rowStatus.textContent = "Unsaved note";
+    } else if (draft) {
+      rowStatus.textContent = "Lead changed. Compare before editing. Unsaved note: " + draft.text;
+    }
+    notes.addEventListener("input", () => {
+      const changed = notes.value !== (lead.notes || "");
+      if (changed) leadNoteDrafts.set(lead.id, { version: lead.version, text: notes.value });
+      else leadNoteDrafts.delete(lead.id);
+      rowStatus.textContent = changed ? "Unsaved note" : "";
+    });
 
     form.addEventListener("submit", async event => {
       event.preventDefault();
@@ -287,6 +305,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
           })
         });
         if (res.lead.status === "Opted Out" && lead.status !== "Opted Out") suppressionSaved();
+        if (leadNoteDrafts.get(lead.id)?.text === notes.value) leadNoteDrafts.delete(lead.id);
         Object.assign(lead, res.lead);
         rowStatus.textContent = "Saved";
         await loadCrmLeads();
@@ -322,6 +341,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       if (!confirm("Delete this lead?")) return;
       try {
         await api(`${crmLeadsEndpoint}/${lead.id}`, { method: "DELETE" });
+        leadNoteDrafts.delete(lead.id);
         await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;

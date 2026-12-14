@@ -159,6 +159,10 @@ function exercise() {
     el("crm-prev").click(); await wait();
     if (el("crm-leads").children.length !== 100) return;
 
+    const siblingNote = el("crm-leads").children[0].querySelector("[name=notes]");
+    siblingNote.value = "Still drafting";
+    siblingNote.dispatchEvent(new Event("input", { bubbles: true }));
+
     // A pending save must not accept edits that its refresh will discard.
     const pending = el("crm-leads").children[1].querySelector("form");
     pending.elements.notes.value = "Keep my note";
@@ -167,6 +171,12 @@ function exercise() {
     await wait();
     const savedNote = el("crm-leads").children[1].querySelector("[name=notes]");
     if (pending.isConnected || savedNote.disabled || savedNote.value !== "Keep my note") return;
+
+    const sibling = el("crm-leads").children[0];
+    if (sibling.querySelector("[name=notes]").value !== "Still drafting" || rows[0].notes) return;
+    if (sibling.querySelector(".row-status").textContent !== "Unsaved note") return;
+    rows[0].version = 2;
+    rows[0].notes = "Saved elsewhere";
 
     // A status opt-out must notify other tabs just like the Suppress button.
     for (const status of ["Qualified", "Opted Out"]) {
@@ -178,6 +188,8 @@ function exercise() {
     if (signals[0] !== "refresh") return;
     const first = el("crm-leads").firstElementChild;
     if (first.querySelector(".crm-elig").textContent !== "Eligible") return;
+    if (first.querySelector("[name=notes]").value !== "Saved elsewhere" ||
+        !first.querySelector(".row-status").textContent.includes("Still drafting")) return;
     first.querySelector("[name=notes]").value = "Unfinished";
     rows[0].outreach_eligible = 0;
     rows[0].eligibility_basis = "suppressed";
