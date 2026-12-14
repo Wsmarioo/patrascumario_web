@@ -193,15 +193,21 @@ export async function adminApi(request, env, pathname) {
     });
   }
   if (Number.isSafeInteger(id) && request.method === "PATCH") {
-    const input = await readJson(request);
+    // Allow both the original and edited notes, including JSON escape sequences.
+    const input = await readJson(request, 26_000);
     const notes = field(input?.admin_notes, 2000);
     if (!input || !statuses.has(input.status) || typeof input.admin_notes !== "string" || notes === null) {
       return json({ error: "Invalid status or notes" }, 400);
     }
-    // M8: Manual status changes in dashboard do not emit fake inbound reply_received events.
-    const result = await env.DB.prepare("UPDATE inquiries SET status = ?, admin_notes = ? WHERE id = ?")
-      .bind(input.status, notes, id).run();
-    return result.meta.changes ? json({ success: true }) : json({ error: "Inquiry not found" }, 404);
+    const previous = input.previous;
+    if (typeof previous?.status !== "string" || typeof previous.admin_notes !== "string") {
+      return json({ error: "Reload the inquiry before saving" }, 409);
+    }
+    // Compare and update atomically. An archive also saves the editor's notes.
+    const result = await env.DB.prepare(
+      "UPDATE inquiries SET status = ?, admin_notes = ? WHERE id = ? AND status = ? AND COALESCE(admin_notes, '') = ?"
+    ).bind(input.status, notes, id, previous.status, previous.admin_notes).run();
+    return result.meta.changes ? json({ success: true }) : json({ error: "Inquiry changed or removed" }, 409);
   }
   if (Number.isSafeInteger(id) && request.method === "DELETE") {
     const result = await env.DB.prepare("DELETE FROM inquiries WHERE id = ?").bind(id).run();

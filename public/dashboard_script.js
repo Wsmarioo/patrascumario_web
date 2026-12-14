@@ -25,7 +25,7 @@ async function api(url, options) {
   // An expired Access session can return a sign-in page with HTTP 200.
   const data = await response.json().catch(() => null);
   if (!data || typeof data !== "object") throw new Error("Unexpected dashboard response");
-  if (!response.ok) throw new Error(data.error || "Request failed");
+  if (!response.ok) throw Object.assign(new Error(data.error || "Request failed"), { status: response.status });
   return data;
 }
 
@@ -153,12 +153,14 @@ function renderLead(lead) {
     try {
       const result = await api(endpoint + "/" + lead.id, {
         method, headers: body ? { "content-type": "application/json" } : undefined,
-        body: body ? JSON.stringify(body) : undefined
+        body: body ? JSON.stringify({
+          ...body, previous: { status: lead.status, admin_notes: lead.admin_notes ?? "" }
+        }) : undefined
       });
       if (result.success !== true) throw new Error("Inquiry change unconfirmed");
       editingCards.delete(lead.id);
       if (body) {
-        Object.assign(lead, body);
+        Object.assign(lead, body, { admin_notes: body.admin_notes.trim() });
         status.value = lead.status;
         localFeedback.textContent = "Saved";
       } else {
@@ -166,8 +168,10 @@ function renderLead(lead) {
         card.remove();
       }
       await loadInquiries();
-    } catch {
-      localFeedback.textContent = "We could not confirm the change. Check your session in another tab before retrying.";
+    } catch (err) {
+      localFeedback.textContent = err.status === 409
+        ? "This inquiry changed or was removed. Copy unsaved notes before reloading to compare changes."
+        : "We could not confirm the change. Check your session in another tab before retrying.";
     } finally {
       controls.forEach(control => { control.disabled = false; });
     }

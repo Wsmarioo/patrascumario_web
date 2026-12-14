@@ -224,7 +224,12 @@ test("D1 create, list, patch and delete round trip", { skip: !studio }, async ()
   assert.equal(lead.region, "UK");
   assert.equal(lead.status, "New");
   try {
-    assert.equal((await request(endpoint + "/" + lead.id, "PATCH", { status: "Won", admin_notes: "Verified" })).status, 200);
+    const previous = { status: lead.status, admin_notes: lead.admin_notes ?? "" };
+    const patch = data => request(endpoint + "/" + lead.id, "PATCH", data);
+    assert.equal((await patch({ status: "Won", admin_notes: "Verified", previous })).status, 200);
+    for (const stale of [previous, { ...previous, status: "Won" }, { ...previous, admin_notes: "Verified" }, undefined]) {
+      assert.equal((await patch({ status: "Archived", admin_notes: "Stale edit", previous: stale })).status, 409);
+    }
     assert.equal((await request(endpoint + "/" + lead.id, "PATCH", {
       status: "Archived", admin_notes: "x".repeat(2001)
     })).status, 400);
