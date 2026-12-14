@@ -192,8 +192,7 @@ export const regions = Object.fromEntries([
   const lang = id === "RO" ? "ro" : "en";
   return [id, {
     label, lang, locale, method, copy: copy[id],
-    demo: "https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=" + lang,
-    image: "/assets/barber_preview" + (id === "RO" ? "_ro" : "") + ".webp"
+    demo: "https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=" + lang
   }];
 }));
 

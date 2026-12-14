@@ -202,7 +202,7 @@ test("native HTMLRewriter personalizes the initial markup and sets both cookies"
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
     for (const snippet of ['lang="' + config.lang + '"', config.copy.title, config.copy.price, config.copy.monthly,
-      config.image, config.demo, 'name="pm-region" content="' + id + '"', 'name="pm-region-confirmed" content="true"',
+      'class="screen" aria-hidden="true"', config.demo, 'name="pm-region" content="' + id + '"', 'name="pm-region-confirmed" content="true"',
       'value="' + config.method + '" selected', config.copy.bookingB]) assert.ok(html.includes(snippet), snippet);
   }
   const response = await fetch(studio + "/api/region", {

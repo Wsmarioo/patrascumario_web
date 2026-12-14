@@ -6,7 +6,6 @@ const method = form.elements.contact_method;
 const contactLabel = document.querySelector("#contact-label");
 const pickers = document.querySelectorAll("[data-region-picker]");
 const prompt = document.querySelector("#region-prompt");
-const shot = document.querySelector("#shot");
 const feedback = document.querySelector("#feedback");
 const methods = {
   Facebook: { type: "url", key: "facebookValue", autocomplete: "url" },
@@ -53,14 +52,10 @@ function applyRegion(next) {
   for (const picker of pickers) picker.value = next;
   for (const element of document.querySelectorAll("[data-region-label]")) element.textContent = config.label;
   document.querySelector("[data-demo]").href = config.demo;
-  if (shot.getAttribute("src") !== config.image) {
-    shot.hidden = false;
-    shot.src = config.image;
-  }
   document.title = config.copy.title;
   meta("description").content = config.copy.desc;
   for (const [key, value] of Object.entries({
-    title: config.copy.title, description: config.copy.desc, locale: config.locale, image: location.origin + config.image
+    title: config.copy.title, description: config.copy.desc, locale: config.locale
   })) document.querySelector('meta[property="og:' + key + '"]').content = value;
   if (!contact.value) method.value = config.method;
   updateContact();
