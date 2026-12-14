@@ -17,6 +17,10 @@ function exercise() {
     id: id + 1, business_name: "Shop " + id, created_at: "2026-01-01",
     status: "New", qualification_reasons: "[]", contact_method: "Email", contact_value: "one@example.test", notes: ""
   }));
+  // Simulate a same-origin tab receiving an opt-out signal in the offline fixture.
+  const updates = new EventTarget();
+  globalThis.BroadcastChannel = class { constructor() { return updates; } };
+  rows[0].outreach_eligible = 1;
   const messages = [
     { id: 1, direction: "inbound", subject: "Re: Website", lead_name: "Shop 1", match_status: "matched", classification: "interested", classification_source: "deterministic", sender: "owner@shop1.test", body_excerpt: "Yes send preview" },
     { id: 2, direction: "outbound_draft", subject: "Preview idea", lead_name: "Shop 2", match_status: "matched", draft_status: "draft", recipient: "owner@shop2.test", body_excerpt: "Would a quick preview help?" }
@@ -148,6 +152,19 @@ function exercise() {
     if (el("crm-leads").children.length !== 25) return;
     el("crm-prev").click(); await wait();
     if (el("crm-leads").children.length !== 100) return;
+
+    const first = el("crm-leads").firstElementChild;
+    if (first.querySelector(".crm-elig").textContent !== "Eligible") return;
+    first.querySelector("[name=notes]").value = "Unfinished";
+    rows[0].outreach_eligible = 0;
+    rows[0].eligibility_basis = "suppressed";
+    updates.dispatchEvent(new MessageEvent("message", { data: "refresh" }));
+    if (first.querySelector("[name=notes]").value !== "Unfinished" ||
+        !first.querySelector('button[type="submit"]').disabled ||
+        first.querySelector("[name=outreach_eligible]").checked ||
+        first.querySelector(".crm-elig").textContent !== "Recheck before contact") return;
+    document.querySelector("[data-tab=leads]").click(); await wait();
+    if (el("crm-leads").querySelector(".crm-elig").textContent !== "Ineligible (suppressed)") return;
 
     // Exercise Conversations & Draft review
     document.querySelector("[data-tab=conversations]").click(); await wait();

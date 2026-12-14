@@ -300,7 +300,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ channel: lead.contact_method, value: lead.contact_value, reason: "opt_out" })
         });
-        suppressionsLoaded = false;
+        suppressionSaved();
         await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
@@ -322,6 +322,33 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
 }
 
 const crmPages=pager("crm",loadCrmLeads);
+
+// Signal a change only. Never broadcast contact details or approval evidence.
+const suppressionUpdates = typeof BroadcastChannel === "function"
+  ? new BroadcastChannel("studio-suppressions") : null;
+
+function invalidateApprovals() {
+  crmLoaded = false;
+  suppressionsLoaded = false;
+  crmPages.start(false); // Discard any lead response requested before the opt-out.
+  document.getElementById("crm-eligible").textContent = "—";
+  crmFeedback.textContent = "Suppression changed. Copy any unsaved notes, then reopen Leads before contacting anyone.";
+  for (const card of crmContainer.children) {
+    card.querySelector(".crm-elig").textContent = "Recheck before contact";
+    const approval = card.querySelector("[name=outreach_eligible]");
+    approval.checked = false;
+    approval.disabled = true;
+    card.querySelector('button[type="submit"]').disabled = true;
+  }
+}
+
+suppressionUpdates?.addEventListener("message", invalidateApprovals);
+
+function suppressionSaved() {
+  invalidateApprovals();
+  suppressionUpdates?.postMessage("refresh");
+}
+
 async function loadCrmLeads(reset=false) {
   const page=crmPages.start(reset);
   crmFeedback.textContent = "Loading leads…";
@@ -532,7 +559,7 @@ suppForm.addEventListener("submit", async event => {
     });
     suppForm.reset();
     suppFormStatus.textContent = "Suppression added.";
-    crmLoaded = false;
+    suppressionSaved();
     await loadSuppressions();
   } catch (err) {
     suppFormStatus.textContent = err.message;
