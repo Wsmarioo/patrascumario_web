@@ -304,15 +304,18 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
             notes: form.elements.notes.value
           })
         });
-        if (res.lead.status === "Opted Out" && lead.status !== "Opted Out") suppressionSaved();
+        const optedOut = res.lead.status === "Opted Out" && lead.status !== "Opted Out";
+        if (optedOut || (lead.outreach_eligible && !res.lead.outreach_eligible)) notifyApprovalChange();
         if (leadNoteDrafts.get(lead.id)?.text === notes.value) leadNoteDrafts.delete(lead.id);
         Object.assign(lead, res.lead);
         rowStatus.textContent = "Saved";
         await loadCrmLeads();
       } catch (err) {
+        // Separate browser sessions cannot receive notifications from other browsers.
+        if (err.status === 409 || err.status === 404) invalidateApprovals();
         rowStatus.textContent = err.message;
       } finally {
-        // A suppression in another tab can invalidate this card during the save.
+        // Never unlock an invalidated approval after a failed save.
         if (!card.dataset.invalidated) controls.forEach(control => { control.disabled = false; });
       }
     });
@@ -330,7 +333,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ channel: lead.contact_method, value: lead.contact_value, reason: "opt_out" })
         });
-        suppressionSaved();
+        notifyApprovalChange();
         await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
@@ -361,9 +364,9 @@ const suppressionUpdates = typeof BroadcastChannel === "function"
 function invalidateApprovals() {
   crmLoaded = false;
   suppressionsLoaded = false;
-  crmPages.start(false); // Discard any lead response requested before the opt-out.
+  crmPages.start(false); // Discard any lead response requested before invalidation.
   document.getElementById("crm-eligible").textContent = "—";
-  crmFeedback.textContent = "Suppression changed. Copy any unsaved notes, then reopen Leads before contacting anyone.";
+  crmFeedback.textContent = "Approvals need review. Copy any unsaved notes, then reopen Leads before contacting anyone.";
   for (const card of crmContainer.children) {
     card.dataset.invalidated = "true";
     card.querySelector(".crm-elig").textContent = "Recheck before contact";
@@ -376,7 +379,7 @@ function invalidateApprovals() {
 
 suppressionUpdates?.addEventListener("message", invalidateApprovals);
 
-function suppressionSaved() {
+function notifyApprovalChange() {
   invalidateApprovals();
   suppressionUpdates?.postMessage("refresh");
 }
@@ -591,7 +594,7 @@ suppForm.addEventListener("submit", async event => {
     });
     suppForm.reset();
     suppFormStatus.textContent = "Suppression added.";
-    suppressionSaved();
+    notifyApprovalChange();
     await loadSuppressions();
   } catch (err) {
     suppFormStatus.textContent = err.message;

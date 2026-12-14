@@ -47,6 +47,9 @@ function exercise() {
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input, "https://fixture.test");
     const method = init.method || "GET";
+    if (url.pathname === "/api/admin/leads/1" && method === "PATCH") {
+      return Response.json({error:"Stale lead version"}, {status:409});
+    }
     if (url.pathname === "/api/admin/leads/2" && method === "PATCH") {
       Object.assign(rows[1], JSON.parse(init.body), {outreach_eligible: 0});
       return Response.json({lead: rows[1]});
@@ -186,6 +189,12 @@ function exercise() {
       if (rows[1].status !== status || signals.length !== Number(status === "Opted Out")) return;
     }
     if (signals[0] !== "refresh") return;
+    const stale = el("crm-leads").firstElementChild;
+    stale.querySelector('button[type="submit"]').click(); await wait();
+    if (stale.querySelector(".crm-elig").textContent !== "Recheck before contact" ||
+        !stale.querySelector('button[type="submit"]').disabled ||
+        stale.querySelector("[name=outreach_eligible]").checked) return;
+    document.querySelector("[data-tab=leads]").click(); await wait();
     const first = el("crm-leads").firstElementChild;
     if (first.querySelector(".crm-elig").textContent !== "Eligible") return;
     if (first.querySelector("[name=notes]").value !== "Saved elsewhere" ||
@@ -200,6 +209,17 @@ function exercise() {
         first.querySelector(".crm-elig").textContent !== "Recheck before contact") return;
     document.querySelector("[data-tab=leads]").click(); await wait();
     if (el("crm-leads").querySelector(".crm-elig").textContent !== "Ineligible (suppressed)") return;
+
+    // Revoking permission without an opt-out also invalidates other tabs.
+    rows[1].status = "Qualified";
+    rows[1].outreach_eligible = 1;
+    updates.dispatchEvent(new MessageEvent("message", { data: "refresh" }));
+    document.querySelector("[data-tab=leads]").click(); await wait();
+    const revoke = el("crm-leads").children[1].querySelector("form");
+    if (!revoke.elements.outreach_eligible.checked) return;
+    revoke.elements.outreach_eligible.checked = false;
+    revoke.requestSubmit(); await wait();
+    if (signals.length !== 2 || signals[1] !== "refresh") return;
 
     // Exercise Conversations & Draft review
     document.querySelector("[data-tab=conversations]").click(); await wait();
