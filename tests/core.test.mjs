@@ -247,3 +247,37 @@ test("an existing approved lead's CSV opt-out needs explicit reconciliation", as
   assert.equal(env.sql.prepare("SELECT outreach_eligible FROM leads").get().outreach_eligible, 0);
   env.sql.close();
 });
+
+test("CSV duplicates cannot bury contact history under a prospect status", async () => {
+  const env = fixture();
+  const header = "business_name,city,country,email,status";
+  const shop = "Test Salon,Leeds,GB,desk@example.test,";
+  const send = (rows, dryRun) => request(env, leads + "/import", {
+    csv: [header, ...rows].join("\n"), dryRun
+  });
+  for (const dryRun of [true, false]) {
+    const response = await send([shop + "Qualified", shop + "Contacted"], dryRun);
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /row 2 is marked Contacted/);
+  }
+  assert.equal(env.sql.prepare("SELECT count(*) n FROM leads").get().n, 0);
+  const reviewed = await (await send([shop + "Contacted", shop + "Qualified"], false)).json();
+  assert.deepEqual([reviewed.inserted, reviewed.duplicates], [1, 1]);
+  const row = env.sql.prepare("SELECT status,outreach_eligible FROM leads").get();
+  assert.equal(row.status, "Contacted");
+  assert.equal(row.outreach_eligible, 0);
+  assert.equal((await send([shop + "Contacted"], false)).status, 200);
+  env.sql.close();
+});
+
+test("CSV history conflict against a saved source ID stops the batch without changing the CRM", async () => {
+  const env = fixture();
+  const csv = "lead_id,business_name,email,status\n";
+  const send = rows => request(env, leads + "/import", {csv:csv + rows,dryRun:false});
+  assert.equal((await send("A,Test Salon,desk@example.test,Qualified")).status, 200);
+  const snapshot = () => env.sql.prepare("SELECT * FROM leads").all();
+  const before = snapshot();
+  assert.equal((await send("B,Other,new@example.test,New\nA,Renamed,changed@example.test,In Discussion")).status, 409);
+  assert.deepEqual(snapshot(), before);
+  env.sql.close();
+});

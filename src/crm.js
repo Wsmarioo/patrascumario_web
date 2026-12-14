@@ -543,17 +543,18 @@ export async function crmApi(request, env, pathname) {
     const ids = JSON.stringify(inputs.map(row => row.source_lead_id).filter(Boolean));
     const contacts = JSON.stringify(inputs.map(row => row.contact_value).filter(Boolean));
     const existingLeads = await env.DB.prepare(
-      `SELECT normalized_key,contact_method,contact_value,source_lead_id FROM leads
+      `SELECT normalized_key,contact_method,contact_value,source_lead_id,status FROM leads
        WHERE normalized_key IN (SELECT value FROM json_each(?))
        OR source_lead_id IN (SELECT value FROM json_each(?))
        OR contact_value IN (SELECT value FROM json_each(?))`
     ).bind(keys,ids,contacts).all();
-    const existingIdentity = new Set(
-      existingLeads.results.map(r => `${r.normalized_key}::${r.contact_method}::${r.contact_value}`)
+    const existingIdentity = new Map(
+      existingLeads.results.map(r => [`${r.normalized_key}::${r.contact_method}::${r.contact_value}`, r.status])
     );
-    const existingSourceIds = new Set(
-      existingLeads.results.filter(r => r.source_lead_id).map(r => r.source_lead_id)
+    const existingSourceIds = new Map(
+      existingLeads.results.filter(r => r.source_lead_id).map(r => [r.source_lead_id, r.status])
     );
+    const contactHistory = new Set(["Contacted", "In Discussion", "Converted"]);
     const existingContacts = new Set(
       existingLeads.results.filter(r => r.contact_value).map(r => `${r.contact_method}:${r.contact_value}`)
     );
@@ -596,13 +597,16 @@ export async function crmApi(request, env, pathname) {
       const normKey = computeNormalizedKey(data.business_name, data.city, data.country);
       const identityKey = `${normKey}::${data.contact_method}::${data.contact_value}`;
 
-      if ((data.source_lead_id && existingSourceIds.has(data.source_lead_id)) || existingIdentity.has(identityKey)) {
+      const matches = [existingSourceIds.get(data.source_lead_id), existingIdentity.get(identityKey)].filter(Boolean);
+      if (matches.length) {
+        // Never silently discard a prior contact behind a prospect row or overwrite an owner decision.
+        if (contactHistory.has(mapped.status) && matches.some(status => !contactHistory.has(status) && status !== "Opted Out")) {
+          return json({ error: `CSV data row ${i + 1} is marked ${mapped.status}. Reconcile its contact history with the duplicate in the CSV or CRM before importing.` }, 409);
+        }
         duplicates++;
         previewRows.push({ row: i + 1, business_name: data.business_name, outcome: "duplicate", reason: "Identity or source ID already present. Compare historical status and evidence before merging." });
         continue;
       }
-      existingIdentity.add(identityKey);
-      if (data.source_lead_id) existingSourceIds.add(data.source_lead_id);
 
       const contactKey = data.contact_value ? `${data.contact_method}:${data.contact_value}` : "";
       const sharedContact = Boolean(contactKey && existingContacts.has(contactKey));
@@ -629,6 +633,8 @@ export async function crmApi(request, env, pathname) {
         basis = "excluded_city";
       }
 
+      existingIdentity.set(identityKey, status);
+      if (data.source_lead_id) existingSourceIds.set(data.source_lead_id, status);
       toInsert.push({ ...data, normKey, score, reasons, status, eligible: 0, basis });
       previewRows.push({
         row: i + 1,
