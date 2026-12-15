@@ -202,7 +202,7 @@ test("native HTMLRewriter personalizes the initial markup and sets both cookies"
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
     for (const snippet of ['lang="' + config.lang + '"', config.copy.title, config.copy.price, config.copy.monthly,
-      config.image, config.demo, 'name="pm-region" content="' + id + '"', 'name="pm-region-confirmed" content="true"',
+      'class="screen" aria-hidden="true"', config.demo, 'name="pm-region" content="' + id + '"', 'name="pm-region-confirmed" content="true"',
       'value="' + config.method + '" selected', config.copy.bookingB]) assert.ok(html.includes(snippet), snippet);
   }
   const response = await fetch(studio + "/api/region", {
@@ -224,7 +224,14 @@ test("D1 create, list, patch and delete round trip", { skip: !studio }, async ()
   assert.equal(lead.region, "UK");
   assert.equal(lead.status, "New");
   try {
-    assert.equal((await request(endpoint + "/" + lead.id, "PATCH", { status: "Won", admin_notes: "Verified" })).status, 200);
+    const previous = { status: lead.status, admin_notes: lead.admin_notes ?? "" };
+    const patch = data => request(endpoint + "/" + lead.id, "PATCH", data);
+    assert.equal((await patch({ status: "Won", admin_notes: "Verified", previous })).status, 200);
+    for (const stale of [previous, { ...previous, status: "Won" }, { ...previous, admin_notes: "Verified" }, undefined]) {
+      assert.equal((await patch({ status: "Archived", admin_notes: "Stale edit", previous: stale })).status, 409);
+      assert.equal((await request(endpoint + "/" + lead.id, "DELETE", { previous: stale })).status, 409);
+    }
+    assert.equal((await request(endpoint + "/" + lead.id, "DELETE")).status, 409);
     assert.equal((await request(endpoint + "/" + lead.id, "PATCH", {
       status: "Archived", admin_notes: "x".repeat(2001)
     })).status, 400);
@@ -232,7 +239,9 @@ test("D1 create, list, patch and delete round trip", { skip: !studio }, async ()
     assert.equal(updated.status, "Won");
     assert.equal(updated.admin_notes, "Verified");
   } finally {
-    assert.equal((await request(endpoint + "/" + lead.id, "DELETE")).status, 200);
+    assert.equal((await request(endpoint + "/" + lead.id, "DELETE", {
+      previous: { status: "Won", admin_notes: "Verified" }
+    })).status, 200);
   }
 });
 

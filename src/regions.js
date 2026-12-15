@@ -73,6 +73,8 @@ const US = {
   "facebookValue": "Facebook profile or Page link",
   "emailValue": "Email address",
   "whatsappValue": "WhatsApp number with country code",
+  "businessError": "Enter your business name.",
+  "listingError": "Enter a public listing link starting with https:// or http://.",
   "lengthError": "Shorten this field to 500 characters or fewer.",
   "facebookError": "Enter a Facebook profile or Page link from facebook.com or fb.me.",
   "emailError": "Enter a complete email address, such as name@example.com.",
@@ -174,6 +176,8 @@ const RO = {
   "facebookValue": "Link către profilul sau pagina de Facebook",
   "emailValue": "Adresa de e-mail",
   "whatsappValue": "Numărul de WhatsApp cu prefix internațional",
+  "businessError": "Introduceți numele afacerii.",
+  "listingError": "Introduceți un link public care începe cu https:// sau http://.",
   "lengthError": "Scurtați acest câmp la cel mult 500 de caractere.",
   "facebookError": "Introduceți linkul profilului sau paginii de Facebook de pe facebook.com sau fb.me.",
   "emailError": "Introduceți o adresă de e-mail completă, de exemplu nume@example.com.",
@@ -192,8 +196,7 @@ export const regions = Object.fromEntries([
   const lang = id === "RO" ? "ro" : "en";
   return [id, {
     label, lang, locale, method, copy: copy[id],
-    demo: "https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=" + lang,
-    image: "/assets/barber_preview" + (id === "RO" ? "_ro" : "") + ".webp"
+    demo: "https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=" + lang
   }];
 }));
 

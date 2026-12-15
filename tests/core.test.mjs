@@ -207,3 +207,77 @@ test("committed reservations survive ordinary edits and cannot be refunded by de
   assert.throws(()=>env.sql.exec("DELETE FROM automation_actions"),/immutable/);
   assert.throws(()=>env.sql.exec("UPDATE automation_actions SET created_at='2000'"),/immutable/);
 });
+
+test("CSV opt-outs require suppression even when a duplicate would be skipped", async () => {
+  const env = fixture();
+  const header = "business_name,city,country,contact_method,contact_value,status";
+  const lead = "Test Salon,Leeds,GB,Email,desk@example.test,";
+  const rows = [lead + "Qualified", lead + "Opted Out"];
+  const send = (lines, dryRun) => request(env, leads + "/import", {
+    csv: [header, ...lines].join("\n"), dryRun
+  });
+  for (const lines of [rows, [...rows].reverse()]) {
+    for (const dryRun of [true, false]) {
+      const response = await send(lines, dryRun);
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).error, /Suppressions/);
+    }
+  }
+  assert.equal(env.sql.prepare("SELECT count(*) n FROM leads").get().n, 0);
+  assert.equal(env.sql.prepare("SELECT count(*) n FROM suppressions").get().n, 0);
+  const optOut = await request(env, "/api/admin/suppressions", {channel:"Email", value:"desk@example.test"});
+  assert.equal(optOut.status, 201);
+  const result = await (await send(rows, false)).json();
+  assert.deepEqual([result.inserted, result.duplicates, result.suppressed], [1, 1, 1]);
+  const saved = env.sql.prepare("SELECT status,outreach_eligible FROM leads").get();
+  assert.equal(saved.status, "Opted Out");
+  assert.equal(saved.outreach_eligible, 0);
+  env.sql.close();
+});
+
+test("an existing approved lead's CSV opt-out needs explicit reconciliation", async () => {
+  const env = fixture();
+  const lead = {...approved, business_name:"Salon", city:"Leeds", contact_value:"prior@example.test"};
+  assert.equal((await request(env, leads, lead)).status, 201);
+  const csv = "business_name,city,country,contact_method,contact_value,status\nSalon,Leeds,GB,Email,prior@example.test,Opted Out";
+  const preview = () => request(env, leads + "/import", {csv, dryRun:true});
+  assert.equal((await preview()).status, 409);
+  assert.equal((await request(env, "/api/admin/suppressions", {channel:"Email", value:lead.contact_value})).status, 201);
+  assert.equal((await (await preview()).json()).duplicates, 1);
+  assert.equal(env.sql.prepare("SELECT outreach_eligible FROM leads").get().outreach_eligible, 0);
+  env.sql.close();
+});
+
+test("CSV duplicates cannot bury contact history under a prospect status", async () => {
+  const env = fixture();
+  const header = "business_name,city,country,email,status";
+  const shop = "Test Salon,Leeds,GB,desk@example.test,";
+  const send = (rows, dryRun) => request(env, leads + "/import", {
+    csv: [header, ...rows].join("\n"), dryRun
+  });
+  for (const dryRun of [true, false]) {
+    const response = await send([shop + "Qualified", shop + "Contacted"], dryRun);
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /row 2 is marked Contacted/);
+  }
+  assert.equal(env.sql.prepare("SELECT count(*) n FROM leads").get().n, 0);
+  const reviewed = await (await send([shop + "Contacted", shop + "Qualified"], false)).json();
+  assert.deepEqual([reviewed.inserted, reviewed.duplicates], [1, 1]);
+  const row = env.sql.prepare("SELECT status,outreach_eligible FROM leads").get();
+  assert.equal(row.status, "Contacted");
+  assert.equal(row.outreach_eligible, 0);
+  assert.equal((await send([shop + "Contacted"], false)).status, 200);
+  env.sql.close();
+});
+
+test("CSV history conflict against a saved source ID stops the batch without changing the CRM", async () => {
+  const env = fixture();
+  const csv = "lead_id,business_name,email,status\n";
+  const send = rows => request(env, leads + "/import", {csv:csv + rows,dryRun:false});
+  assert.equal((await send("A,Test Salon,desk@example.test,Qualified")).status, 200);
+  const snapshot = () => env.sql.prepare("SELECT * FROM leads").all();
+  const before = snapshot();
+  assert.equal((await send("B,Other,new@example.test,New\nA,Renamed,changed@example.test,In Discussion")).status, 409);
+  assert.deepEqual(snapshot(), before);
+  env.sql.close();
+});

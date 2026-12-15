@@ -6,7 +6,6 @@ const method = form.elements.contact_method;
 const contactLabel = document.querySelector("#contact-label");
 const pickers = document.querySelectorAll("[data-region-picker]");
 const prompt = document.querySelector("#region-prompt");
-const shot = document.querySelector("#shot");
 const feedback = document.querySelector("#feedback");
 const methods = {
   Facebook: { type: "url", key: "facebookValue", autocomplete: "url" },
@@ -53,14 +52,10 @@ function applyRegion(next) {
   for (const picker of pickers) picker.value = next;
   for (const element of document.querySelectorAll("[data-region-label]")) element.textContent = config.label;
   document.querySelector("[data-demo]").href = config.demo;
-  if (shot.getAttribute("src") !== config.image) {
-    shot.hidden = false;
-    shot.src = config.image;
-  }
   document.title = config.copy.title;
   meta("description").content = config.copy.desc;
   for (const [key, value] of Object.entries({
-    title: config.copy.title, description: config.copy.desc, locale: config.locale, image: location.origin + config.image
+    title: config.copy.title, description: config.copy.desc, locale: config.locale
   })) document.querySelector('meta[property="og:' + key + '"]').content = value;
   if (!contact.value) method.value = config.method;
   updateContact();
@@ -103,12 +98,20 @@ async function setupRegions() {
   }
 }
 
+// The receipt belongs only to the last confirmed request.
+form.addEventListener("input", () => {
+  if (feedbackKey !== "success") return;
+  feedbackKey = "";
+  feedback.textContent = "";
+});
+
 function clearFieldError() {
-  if (!["phoneError", "lengthError", "facebookError", "emailError"].includes(feedbackKey)) return;
+  if (!["businessError", "listingError", "phoneError", "lengthError", "facebookError", "emailError"].includes(feedbackKey)) return;
   feedbackKey = "";
   feedback.textContent = "";
 }
 
+form.elements.business.addEventListener("input", clearFieldError);
 form.elements.link.addEventListener("input", clearFieldError);
 contact.addEventListener("input", clearFieldError);
 method.addEventListener("change", () => {
@@ -123,6 +126,11 @@ form.addEventListener("submit", async event => {
     feedbackKey = key;
     feedback.textContent = regions?.[region].copy[key] || fallback;
   };
+  if (!form.elements.business.value.trim()) {
+    show("businessError", region === "RO" ? "Introduceți numele afacerii." : "Enter your business name.");
+    form.elements.business.focus();
+    return;
+  }
   // Native maxlength silently cuts pasted URLs, potentially changing the destination.
   const tooLong = [form.elements.link, contact].find(input => input.value.trim().length > 500);
   if (tooLong) {
@@ -130,6 +138,15 @@ form.addEventListener("submit", async event => {
       ? "Scurtați acest câmp la cel mult 500 de caractere."
       : "Shorten this field to 500 characters or fewer.");
     tooLong.focus();
+    return;
+  }
+  let listing;
+  try { listing = new URL(form.elements.link.value.trim()); } catch { /* Report the field below. */ }
+  if (!listing || !["http:", "https:"].includes(listing.protocol) || listing.username || listing.password) {
+    show("listingError", region === "RO"
+      ? "Introduceți un link public care începe cu https:// sau http://."
+      : "Enter a public listing link starting with https:// or http://.");
+    form.elements.link.focus();
     return;
   }
   const value = contact.value.trim();

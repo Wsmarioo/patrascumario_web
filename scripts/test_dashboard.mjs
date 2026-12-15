@@ -17,6 +17,12 @@ function exercise() {
     id: id + 1, business_name: "Shop " + id, created_at: "2026-01-01",
     status: "New", qualification_reasons: "[]", contact_method: "Email", contact_value: "one@example.test", notes: ""
   }));
+  // Simulate a same-origin tab receiving an opt-out signal in the offline fixture.
+  const updates = new EventTarget();
+  const signals = [];
+  updates.postMessage = message => signals.push(message);
+  globalThis.BroadcastChannel = class { constructor() { return updates; } };
+  rows[0].outreach_eligible = 1;
   const messages = [
     { id: 1, direction: "inbound", subject: "Re: Website", lead_name: "Shop 1", match_status: "matched", classification: "interested", classification_source: "deterministic", sender: "owner@shop1.test", body_excerpt: "Yes send preview" },
     { id: 2, direction: "outbound_draft", subject: "Preview idea", lead_name: "Shop 2", match_status: "matched", draft_status: "draft", recipient: "owner@shop2.test", body_excerpt: "Would a quick preview help?" }
@@ -36,9 +42,34 @@ function exercise() {
     Response.json({ success: false }),
     Response.json({ error: "Session expired" }, { status: 403 })
   ];
+  let finishPreview;
+  const imports = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input, "https://fixture.test");
     const method = init.method || "GET";
+    if (url.pathname === "/api/admin/suppressions" && method === "POST") {
+      throw new TypeError("Failed to fetch");
+    }
+    if (url.pathname === "/api/admin/leads/1" && method === "PATCH") {
+      return Response.json({error:"Stale lead version"}, {status:409});
+    }
+    if (url.pathname === "/api/admin/leads/2" && method === "PATCH") {
+      Object.assign(rows[1], JSON.parse(init.body), {outreach_eligible: 0});
+      return Response.json({lead: rows[1]});
+    }
+    if (url.pathname === "/api/admin/leads/import") {
+      const {csv, dryRun} = JSON.parse(init.body);
+      if (dryRun) await new Promise(resolve => { finishPreview = resolve; });
+      else {
+        imports.push(csv);
+        return Response.json({valid:1, total:1, inserted:1, duplicates:0, invalid:0, suppressed:1, rows:[
+          {row:1, business_name:"Shop B", outcome:"suppressed", status:"Opted Out"}
+        ]});
+      }
+      return Response.json({valid:1, total:1, inserted:1, duplicates:0, invalid:0, suppressed:0, rows:[
+        {row:1, business_name:"Shop B", outcome:"valid_shared_contact", status:"Contacted", reason:"Shares contact with another business"}
+      ]});
+    }
     if (url.pathname === "/api/admin/inquiries/125" && method === "PATCH") {
       if (failedWrites.length) return failedWrites.shift();
       Object.assign(rows[124], JSON.parse(init.body));
@@ -123,10 +154,114 @@ function exercise() {
     if (rows[12].admin_notes || rows[12].status !== "New" || rows[124].admin_notes !== "Another save") return;
 
     document.querySelector("[data-tab=leads]").click(); await wait();
+    // A delayed preview must never authorize a different CSV.
+    const csv = el("csv-text"), confirmImport = el("csv-commit-btn");
+    // A slow file read must not be invalidated by an early preview click.
+    const file = el("csv-file"), previewButton = el("csv-preview-btn");
+    let finishRead, failRead;
+    Object.defineProperty(file, "files", {configurable:true, value:[{
+      text: () => new Promise((resolve, reject) => { finishRead = resolve; failRead = reject; })
+    }]});
+    file.dispatchEvent(new Event("change"));
+    if (!previewButton.disabled || !confirmImport.disabled) return;
+    previewButton.click();
+    finishRead("business_name\nShop A"); await wait();
+    if (previewButton.disabled || csv.value !== "business_name\nShop A" || !confirmImport.disabled) return;
+    file.dispatchEvent(new Event("change"));
+    failRead(new Error("Read failed")); await wait();
+    if (previewButton.disabled || !el("csv-status").textContent.includes("Could not read")) return;
+    file.dispatchEvent(new Event("change"));
+    csv.value = "business_name\nShop A";
+    csv.dispatchEvent(new Event("input"));
+    finishRead("business_name\nOld"); await wait();
+    delete file.files;
+    if (previewButton.disabled || csv.value !== "business_name\nShop A") return;
+    el("csv-preview-btn").click();
+    csv.value = "business_name\nShop B";
+    csv.dispatchEvent(new Event("input"));
+    finishPreview(); await wait();
+    if (!confirmImport.disabled || el("csv-preview-results").textContent) return;
+    confirmImport.click();
+    if (imports.length) return;
+    el("csv-preview-btn").click(); finishPreview(); await wait();
+    const preview = el("csv-preview-results").textContent;
+    if (!preview.includes("Contacted") || !preview.includes("Shares contact with another business")) return;
+    confirmImport.click(); await wait();
+    if (imports.length !== 1 || imports[0] !== csv.value || csv.disabled || !confirmImport.disabled) return;
+    const finalRows = el("csv-preview-results").textContent;
+    if (!finalRows.includes("Suppressed: 1") || !finalRows.includes("Opted Out") || finalRows.includes("Contacted")) return;
     el("crm-next").click(); await wait();
     if (el("crm-leads").children.length !== 25) return;
     el("crm-prev").click(); await wait();
     if (el("crm-leads").children.length !== 100) return;
+
+    const siblingNote = el("crm-leads").children[0].querySelector("[name=notes]");
+    siblingNote.value = "Still drafting";
+    siblingNote.dispatchEvent(new Event("input", { bubbles: true }));
+
+    // A pending save must not accept edits that its refresh will discard.
+    const pending = el("crm-leads").children[1].querySelector("form");
+    pending.elements.notes.value = "Keep my note";
+    pending.requestSubmit();
+    if (!pending.elements.notes.disabled || !pending.querySelector('[type=submit]').disabled) return;
+    await wait();
+    const savedNote = el("crm-leads").children[1].querySelector("[name=notes]");
+    if (pending.isConnected || savedNote.disabled || savedNote.value !== "Keep my note") return;
+
+    const sibling = el("crm-leads").children[0];
+    if (sibling.querySelector("[name=notes]").value !== "Still drafting" || rows[0].notes) return;
+    if (sibling.querySelector(".row-status").textContent !== "Unsaved note") return;
+    rows[0].version = 2;
+    rows[0].notes = "Saved elsewhere";
+
+    // A status opt-out must notify other tabs just like the Suppress button.
+    for (const status of ["Qualified", "Opted Out"]) {
+      const card = el("crm-leads").children[1];
+      card.querySelector("[name=status]").value = status;
+      card.querySelector('button[type="submit"]').click(); await wait();
+      if (rows[1].status !== status || signals.length !== Number(status === "Opted Out")) return;
+    }
+    if (signals[0] !== "refresh") return;
+    const stale = el("crm-leads").firstElementChild;
+    stale.querySelector('button[type="submit"]').click(); await wait();
+    if (stale.querySelector(".crm-elig").textContent !== "Recheck before contact" ||
+        !stale.querySelector('button[type="submit"]').disabled ||
+        stale.querySelector("[name=outreach_eligible]").checked) return;
+    document.querySelector("[data-tab=leads]").click(); await wait();
+    const first = el("crm-leads").firstElementChild;
+    if (first.querySelector(".crm-elig").textContent !== "Eligible") return;
+    if (first.querySelector("[name=notes]").value !== "Saved elsewhere" ||
+        !first.querySelector(".row-status").textContent.includes("Still drafting")) return;
+    first.querySelector("[name=notes]").value = "Unfinished";
+    rows[0].outreach_eligible = 0;
+    rows[0].eligibility_basis = "suppressed";
+    updates.dispatchEvent(new MessageEvent("message", { data: "refresh" }));
+    if (first.querySelector("[name=notes]").value !== "Unfinished" ||
+        !first.querySelector('button[type="submit"]').disabled ||
+        first.querySelector("[name=outreach_eligible]").checked ||
+        first.querySelector(".crm-elig").textContent !== "Recheck before contact") return;
+    document.querySelector("[data-tab=leads]").click(); await wait();
+    if (el("crm-leads").querySelector(".crm-elig").textContent !== "Ineligible (suppressed)") return;
+
+    // Revoking permission without an opt-out also invalidates other tabs.
+    rows[1].status = "Qualified";
+    rows[1].outreach_eligible = 1;
+    updates.dispatchEvent(new MessageEvent("message", { data: "refresh" }));
+    document.querySelector("[data-tab=leads]").click(); await wait();
+    const revoke = el("crm-leads").children[1].querySelector("form");
+    if (!revoke.elements.outreach_eligible.checked) return;
+    revoke.elements.outreach_eligible.checked = false;
+    revoke.requestSubmit(); await wait();
+    if (signals.length !== 2 || signals[1] !== "refresh") return;
+
+    // A lost suppression receipt must invalidate approvals without claiming success.
+    const suppression = el("add-suppression-form");
+    suppression.elements.value.value = "lost@example.test";
+    suppression.requestSubmit(); await wait();
+    if (signals.length !== 3 || signals[2] !== "refresh" ||
+        !el("suppression-form-status").textContent.includes("Save unconfirmed") ||
+        suppression.elements.value.value !== "lost@example.test" ||
+        el("crm-eligible").textContent !== "—") return;
 
     // Exercise Conversations & Draft review
     document.querySelector("[data-tab=conversations]").click(); await wait();

@@ -1,5 +1,7 @@
 # Web Studio research index · 15 December 2026
 
+> **Publication update, 15 December.** This document records the earlier handoff. Both repositories now include the full sandbox history on `codex/local-review-20261214`. The branch tips include history and documentation updates. The tested application revisions remain Studio `00618ab4` and demos `2ad6379`. See [local setup](../../review/START.md).
+
 Read the [session report](ASTRA_SESSION_REPORT_2026-12-15.md) first. These are historical results from sandbox rehearsals. The documentation handoff did not rerun the suites. Archive names identify private artifacts and do not imply GitHub availability.
 
 ## Revision ledger

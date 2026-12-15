@@ -25,7 +25,7 @@ async function api(url, options) {
   // An expired Access session can return a sign-in page with HTTP 200.
   const data = await response.json().catch(() => null);
   if (!data || typeof data !== "object") throw new Error("Unexpected dashboard response");
-  if (!response.ok) throw new Error(data.error || "Request failed");
+  if (!response.ok) throw Object.assign(new Error(data.error || "Request failed"), { status: response.status });
   return data;
 }
 
@@ -152,13 +152,15 @@ function renderLead(lead) {
     localFeedback.textContent = "Saving…";
     try {
       const result = await api(endpoint + "/" + lead.id, {
-        method, headers: body ? { "content-type": "application/json" } : undefined,
-        body: body ? JSON.stringify(body) : undefined
+        method, headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...body, previous: { status: lead.status, admin_notes: lead.admin_notes ?? "" }
+        })
       });
       if (result.success !== true) throw new Error("Inquiry change unconfirmed");
       editingCards.delete(lead.id);
       if (body) {
-        Object.assign(lead, body);
+        Object.assign(lead, body, { admin_notes: body.admin_notes.trim() });
         status.value = lead.status;
         localFeedback.textContent = "Saved";
       } else {
@@ -166,8 +168,10 @@ function renderLead(lead) {
         card.remove();
       }
       await loadInquiries();
-    } catch {
-      localFeedback.textContent = "We could not confirm the change. Check your session in another tab before retrying.";
+    } catch (err) {
+      localFeedback.textContent = err.status === 409
+        ? "This inquiry changed or was removed. Copy unsaved notes before reloading to compare changes."
+        : "We could not confirm the change. Check your session in another tab before retrying.";
     } finally {
       controls.forEach(control => { control.disabled = false; });
     }
@@ -207,6 +211,8 @@ const crmFilterNiche = document.querySelector("#crm-filter-niche");
 const crmFilterEligible = document.querySelector("#crm-filter-eligible");
 const crmSearch = document.querySelector("#crm-search");
 let crmLeads = [];
+// Keep only unsaved note text across list refreshes. Always render fresh approval fields.
+const leadNoteDrafts = new Map();
 let crmCounts = { total: 0, qualified: 0, eligible: 0, contacted: 0, converted: 0 };
 
 function updateCrmSummary() {
@@ -259,11 +265,32 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
     }
     form.elements.approval_evidence.value = lead.approval_evidence || "";
     form.elements.outreach_eligible.checked = Boolean(lead.outreach_eligible);
-    form.elements.notes.value = lead.notes || "";
+    const notes = form.elements.notes;
     const rowStatus = find(".row-status");
+    const draft = leadNoteDrafts.get(lead.id);
+    notes.value = lead.notes || "";
+    if (draft && draft.text === notes.value) {
+      leadNoteDrafts.delete(lead.id);
+    } else if (draft && draft.version === lead.version) {
+      notes.value = draft.text;
+      rowStatus.textContent = "Unsaved note";
+    } else if (draft) {
+      rowStatus.textContent = "Lead changed. Compare before editing. Unsaved note: " + draft.text;
+    }
+    notes.addEventListener("input", () => {
+      const changed = notes.value !== (lead.notes || "");
+      if (changed) leadNoteDrafts.set(lead.id, { version: lead.version, text: notes.value });
+      else leadNoteDrafts.delete(lead.id);
+      rowStatus.textContent = changed ? "Unsaved note" : "";
+    });
 
     form.addEventListener("submit", async event => {
       event.preventDefault();
+      const controls = [...form.elements];
+      if (controls.some(control => control.disabled)) return;
+      controls.forEach(control => { control.disabled = true; });
+      const withdrawing = statusSel.value === "Opted Out" ||
+        (lead.outreach_eligible && !form.elements.outreach_eligible.checked);
       rowStatus.textContent = "Saving…";
       try {
         const res = await api(`${crmLeadsEndpoint}/${lead.id}`, {
@@ -279,11 +306,22 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
             notes: form.elements.notes.value
           })
         });
+        const optedOut = res.lead.status === "Opted Out" && lead.status !== "Opted Out";
+        if (optedOut || (lead.outreach_eligible && !res.lead.outreach_eligible)) notifyApprovalChange();
+        if (leadNoteDrafts.get(lead.id)?.text === notes.value) leadNoteDrafts.delete(lead.id);
         Object.assign(lead, res.lead);
         rowStatus.textContent = "Saved";
         await loadCrmLeads();
       } catch (err) {
+        if (withdrawing && unconfirmedWrite(err)) {
+          rowStatus.textContent = approvalWarning(err);
+          return;
+        }
+        if (err.status === 409 || err.status === 404) invalidateApprovals();
         rowStatus.textContent = err.message;
+      } finally {
+        // Never unlock an invalidated approval after a failed save.
+        if (!card.dataset.invalidated) controls.forEach(control => { control.disabled = false; });
       }
     });
 
@@ -295,12 +333,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       if (!confirm(`Suppress ${lead.contact_method}: ${lead.contact_value}?`)) return;
       rowStatus.textContent = "Suppressing…";
       try {
-        await api(suppressionsEndpoint, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ channel: lead.contact_method, value: lead.contact_value, reason: "opt_out" })
-        });
-        suppressionsLoaded = false;
+        await saveSuppression({ channel: lead.contact_method, value: lead.contact_value, reason: "opt_out" });
         await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
@@ -311,6 +344,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       if (!confirm("Delete this lead?")) return;
       try {
         await api(`${crmLeadsEndpoint}/${lead.id}`, { method: "DELETE" });
+        leadNoteDrafts.delete(lead.id);
         await loadCrmLeads();
       } catch (err) {
         rowStatus.textContent = err.message;
@@ -322,6 +356,59 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
 }
 
 const crmPages=pager("crm",loadCrmLeads);
+
+// Signal a change only. Never broadcast contact details or approval evidence.
+const suppressionUpdates = typeof BroadcastChannel === "function"
+  ? new BroadcastChannel("studio-suppressions") : null;
+
+function invalidateApprovals() {
+  crmLoaded = false;
+  suppressionsLoaded = false;
+  crmPages.start(false); // Discard any lead response requested before invalidation.
+  document.getElementById("crm-eligible").textContent = "—";
+  crmFeedback.textContent = "Approvals need review. Copy any unsaved notes, then reopen Leads before contacting anyone.";
+  for (const card of crmContainer.children) {
+    card.dataset.invalidated = "true";
+    card.querySelector(".crm-elig").textContent = "Recheck before contact";
+    const approval = card.querySelector("[name=outreach_eligible]");
+    approval.checked = false;
+    approval.disabled = true;
+    card.querySelector('button[type="submit"]').disabled = true;
+  }
+}
+
+suppressionUpdates?.addEventListener("message", invalidateApprovals);
+
+function notifyApprovalChange() {
+  invalidateApprovals();
+  suppressionUpdates?.postMessage("refresh");
+}
+
+// A lost response can follow a committed write. Never infer permission from it.
+function unconfirmedWrite(err) {
+  return !err.status || err.status >= 500;
+}
+
+function approvalWarning(err) {
+  notifyApprovalChange();
+  return `Save unconfirmed. Recheck before contact. ${err.message}`;
+}
+
+async function saveSuppression(payload) {
+  try {
+    const result = await api(suppressionsEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (result.success !== true) throw new Error("Missing suppression confirmation");
+  } catch (err) {
+    if (unconfirmedWrite(err)) throw new Error(approvalWarning(err));
+    throw err;
+  }
+  notifyApprovalChange();
+}
+
 async function loadCrmLeads(reset=false) {
   const page=crmPages.start(reset);
   crmFeedback.textContent = "Loading leads…";
@@ -376,14 +463,44 @@ const csvCommitBtn = document.querySelector("#csv-commit-btn");
 const csvStatus = document.querySelector("#csv-status");
 const csvPreviewResults = document.querySelector("#csv-preview-results");
 
+let csvRevision = 0;
+let reviewedCsv = null;
+
+function invalidateCsvPreview() {
+  csvRevision++;
+  reviewedCsv = null;
+  csvCommitBtn.disabled = true;
+  csvPreviewResults.replaceChildren();
+  csvStatus.textContent = "";
+}
+
 csvFileInput.addEventListener("change", async () => {
   const file = csvFileInput.files?.[0];
   if (!file) return;
-  csvText.value = await file.text();
-  csvCommitBtn.disabled = true;
+  invalidateCsvPreview();
+  const revision = csvRevision;
+  csvText.value = "";
+  csvPreviewBtn.disabled = true;
+  csvStatus.textContent = "Reading CSV…";
+  try {
+    const content = await file.text();
+    if (revision !== csvRevision) return;
+    csvText.value = content;
+    csvStatus.textContent = "";
+  } catch {
+    if (revision !== csvRevision) return;
+    csvFileInput.value = "";
+    csvStatus.textContent = "Could not read the CSV file.";
+  } finally {
+    if (revision === csvRevision) csvPreviewBtn.disabled = false;
+  }
 });
 
-csvText.addEventListener("input", () => { csvCommitBtn.disabled = true; });
+csvText.addEventListener("input", () => {
+  invalidateCsvPreview();
+  csvPreviewBtn.disabled = false;
+  csvFileInput.value = "";
+});
 
 function renderCsvPreview(data) {
   csvPreviewResults.replaceChildren();
@@ -407,7 +524,9 @@ function renderCsvPreview(data) {
   const tbody = document.createElement("tbody");
   for (const r of data.rows) {
     const tr = document.createElement("tr");
-    for (const val of [r.row, r.business_name || "—", r.outcome, r.score ?? "—", r.reason || r.status || ""]) {
+    const details = r.status && r.reason && r.reason !== r.status
+      ? `${r.status} · ${r.reason}` : r.reason || r.status || "";
+    for (const val of [r.row, r.business_name || "—", r.outcome, r.score ?? "—", details]) {
       const td = document.createElement("td");
       td.textContent = String(val);
       tr.append(td);
@@ -419,35 +538,50 @@ function renderCsvPreview(data) {
 }
 
 csvPreviewBtn.addEventListener("click", async () => {
+  invalidateCsvPreview();
+  const revision = csvRevision;
+  const csv = csvText.value;
   csvStatus.textContent = "Previewing…";
-  csvCommitBtn.disabled = true;
   try {
     const data = await api(crmImportEndpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ csv: csvText.value, dryRun: true })
+      body: JSON.stringify({ csv, dryRun: true })
     });
+    if (revision !== csvRevision || csv !== csvText.value) return;
     renderCsvPreview(data);
     csvStatus.textContent = data.valid ? "Ready to import." : "No valid new rows.";
-    csvCommitBtn.disabled = data.valid === 0;
+    if (data.valid > 0) {
+      reviewedCsv = csv;
+      csvCommitBtn.disabled = false;
+    }
   } catch (err) {
-    csvStatus.textContent = err.message;
+    if (revision === csvRevision) csvStatus.textContent = err.message;
   }
 });
 
 csvCommitBtn.addEventListener("click", async () => {
+  if (reviewedCsv !== csvText.value) return invalidateCsvPreview();
+  const csv = reviewedCsv;
+  reviewedCsv = null;
+  csvFileInput.disabled = csvText.disabled = csvPreviewBtn.disabled = true;
+  // Suppressions and duplicates can change after preview. Discard the old results.
+  csvPreviewResults.replaceChildren();
   csvStatus.textContent = "Importing…";
   csvCommitBtn.disabled = true;
   try {
     const data = await api(crmImportEndpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ csv: csvText.value, dryRun: false })
+      body: JSON.stringify({ csv, dryRun: false })
     });
+    renderCsvPreview(data);
     csvStatus.textContent = `Imported ${data.inserted} lead(s).`;
     await loadCrmLeads();
   } catch (err) {
     csvStatus.textContent = err.message;
+  } finally {
+    csvFileInput.disabled = csvText.disabled = csvPreviewBtn.disabled = false;
   }
 });
 
@@ -495,14 +629,9 @@ suppForm.addEventListener("submit", async event => {
   suppFormStatus.textContent = "Saving…";
   try {
     const payload = Object.fromEntries(new FormData(suppForm));
-    await api(suppressionsEndpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload)
-    });
+    await saveSuppression(payload);
     suppForm.reset();
     suppFormStatus.textContent = "Suppression added.";
-    crmLoaded = false;
     await loadSuppressions();
   } catch (err) {
     suppFormStatus.textContent = err.message;

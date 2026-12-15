@@ -1,5 +1,7 @@
 # Web Studio session report · 15 December 2026
 
+> **Publication update, 15 December.** This document records the earlier handoff. Both repositories now include the full sandbox history on `codex/local-review-20261214`. The branch tips include history and documentation updates. The tested application revisions remain Studio `00618ab4` and demos `2ad6379`. See [local setup](../../review/START.md).
+
 **Handoff to Scout. Recurring work stopped by owner request. Release decision remains no-go.** The last completed run was the 13:16 UTC audit. No further audit or design slot is queued by this handoff. See the [research index](ASTRA_RESEARCH_INDEX_2026-12-15.md) for exact revisions, startup and evidence.
 
 ## Which version to use

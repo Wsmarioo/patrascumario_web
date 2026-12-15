@@ -1,4 +1,27 @@
-# Web Studio • 45-minute local rehearsal
+# Web Studio local review · 15 December 2026
+
+Use a fresh folder with Git, Node 24 and Python 3. Clone the two review branches side by side. These include the 13:16 Studio changes and 12:16 demo layouts. The [research index](../docs/review/ASTRA_RESEARCH_INDEX_2026-12-15.md) records the original tested revisions.
+
+Terminal A
+
+```sh
+git clone --branch codex/local-review-20261214 --single-branch https://github.com/Wsmarioo/patrascumario_web.git
+git clone --branch codex/local-review-20261214 --single-branch https://github.com/Wsmarioo/web_studio_demos.git
+cd patrascumario_web
+npm ci --no-audit --no-fund
+node scripts/local_review.mjs
+```
+
+With a populated dependency cache, add `--offline` to `npm ci`. In terminal B, from the folder containing both clones, run
+
+```sh
+python3 -m http.server 8892 --bind 127.0.0.1 --directory web_studio_demos/templates
+```
+
+Open [Studio](http://127.0.0.1:8787/), [local admin](http://127.0.0.1:8787/admin) and [demo hub](http://127.0.0.1:8892/). Local admin needs no login. Use fictional data only, leave external links alone and keep provider jobs off. The first simulated receipt failure is intentional. Retry unchanged and expect one record. Ctrl+C stops each server and the Studio runner discards its temporary database.
+
+## Archived bundle walkthrough · December 14
+
 
 Use the two private Git bundles in the review ZIP. Extract it to a fresh folder. Run these commands there with Git and Node 24. Keep the bundles private. No GitHub login, Cloudflare account, API keys or provider credentials are needed. Do not run deployment commands.
 

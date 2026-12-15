@@ -54,7 +54,6 @@ export function renderHome(response, state, origin) {
     } })
     .on('input[name="region"]', { element: el => el.setAttribute("value", region) })
     .on("[data-demo]", { element: el => el.setAttribute("href", config.demo) })
-    .on("#shot", { element: el => el.setAttribute("src", config.image) })
     .on("meta[content]", { element(el) {
       const values = {
         description: config.copy.desc,
@@ -62,8 +61,7 @@ export function renderHome(response, state, origin) {
         "og:title": config.copy.title,
         "og:description": config.copy.desc,
         "og:locale": config.locale,
-        "og:url": origin + "/",
-        "og:image": origin + config.image
+        "og:url": origin + "/"
       };
       const key = el.getAttribute("property") || el.getAttribute("name");
       if (Object.hasOwn(values, key)) el.setAttribute("content", values[key]);
