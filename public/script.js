@@ -99,11 +99,12 @@ async function setupRegions() {
 }
 
 function clearFieldError() {
-  if (!["phoneError", "lengthError", "facebookError", "emailError"].includes(feedbackKey)) return;
+  if (!["businessError", "listingError", "phoneError", "lengthError", "facebookError", "emailError"].includes(feedbackKey)) return;
   feedbackKey = "";
   feedback.textContent = "";
 }
 
+form.elements.business.addEventListener("input", clearFieldError);
 form.elements.link.addEventListener("input", clearFieldError);
 contact.addEventListener("input", clearFieldError);
 method.addEventListener("change", () => {
@@ -118,6 +119,11 @@ form.addEventListener("submit", async event => {
     feedbackKey = key;
     feedback.textContent = regions?.[region].copy[key] || fallback;
   };
+  if (!form.elements.business.value.trim()) {
+    show("businessError", region === "RO" ? "Introduceți numele afacerii." : "Enter your business name.");
+    form.elements.business.focus();
+    return;
+  }
   // Native maxlength silently cuts pasted URLs, potentially changing the destination.
   const tooLong = [form.elements.link, contact].find(input => input.value.trim().length > 500);
   if (tooLong) {
@@ -125,6 +131,15 @@ form.addEventListener("submit", async event => {
       ? "Scurtați acest câmp la cel mult 500 de caractere."
       : "Shorten this field to 500 characters or fewer.");
     tooLong.focus();
+    return;
+  }
+  let listing;
+  try { listing = new URL(form.elements.link.value.trim()); } catch { /* Report the field below. */ }
+  if (!listing || !["http:", "https:"].includes(listing.protocol) || listing.username || listing.password) {
+    show("listingError", region === "RO"
+      ? "Introduceți un link public care începe cu https:// sau http://."
+      : "Enter a public listing link starting with https:// or http://.");
+    form.elements.link.focus();
     return;
   }
   const value = contact.value.trim();
