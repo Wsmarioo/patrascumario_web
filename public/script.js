@@ -98,6 +98,13 @@ async function setupRegions() {
   }
 }
 
+// The receipt belongs only to the last confirmed request.
+form.addEventListener("input", () => {
+  if (feedbackKey !== "success") return;
+  feedbackKey = "";
+  feedback.textContent = "";
+});
+
 function clearFieldError() {
   if (!["businessError", "listingError", "phoneError", "lengthError", "facebookError", "emailError"].includes(feedbackKey)) return;
   feedbackKey = "";
