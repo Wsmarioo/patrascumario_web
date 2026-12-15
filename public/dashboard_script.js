@@ -152,10 +152,10 @@ function renderLead(lead) {
     localFeedback.textContent = "Saving…";
     try {
       const result = await api(endpoint + "/" + lead.id, {
-        method, headers: body ? { "content-type": "application/json" } : undefined,
-        body: body ? JSON.stringify({
+        method, headers: { "content-type": "application/json" },
+        body: JSON.stringify({
           ...body, previous: { status: lead.status, admin_notes: lead.admin_notes ?? "" }
-        }) : undefined
+        })
       });
       if (result.success !== true) throw new Error("Inquiry change unconfirmed");
       editingCards.delete(lead.id);

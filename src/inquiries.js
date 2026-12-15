@@ -210,8 +210,15 @@ export async function adminApi(request, env, pathname) {
     return result.meta.changes ? json({ success: true }) : json({ error: "Inquiry changed or removed" }, 409);
   }
   if (Number.isSafeInteger(id) && request.method === "DELETE") {
-    const result = await env.DB.prepare("DELETE FROM inquiries WHERE id = ?").bind(id).run();
-    return result.meta.changes ? json({ success: true }) : json({ error: "Inquiry not found" }, 404);
+    // Compare in the delete statement so a concurrent save cannot slip past a separate read.
+    const previous = (await readJson(request))?.previous;
+    if (typeof previous?.status !== "string" || typeof previous.admin_notes !== "string") {
+      return json({ error: "Reload the inquiry before deleting" }, 409);
+    }
+    const result = await env.DB.prepare(
+      "DELETE FROM inquiries WHERE id = ? AND status = ? AND COALESCE(admin_notes, '') = ?"
+    ).bind(id, previous.status, previous.admin_notes).run();
+    return result.meta.changes ? json({ success: true }) : json({ error: "Inquiry changed or removed" }, 409);
   }
   return json({ error: "Method not allowed" }, 405);
 }

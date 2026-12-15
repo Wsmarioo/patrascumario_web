@@ -229,7 +229,9 @@ test("D1 create, list, patch and delete round trip", { skip: !studio }, async ()
     assert.equal((await patch({ status: "Won", admin_notes: "Verified", previous })).status, 200);
     for (const stale of [previous, { ...previous, status: "Won" }, { ...previous, admin_notes: "Verified" }, undefined]) {
       assert.equal((await patch({ status: "Archived", admin_notes: "Stale edit", previous: stale })).status, 409);
+      assert.equal((await request(endpoint + "/" + lead.id, "DELETE", { previous: stale })).status, 409);
     }
+    assert.equal((await request(endpoint + "/" + lead.id, "DELETE")).status, 409);
     assert.equal((await request(endpoint + "/" + lead.id, "PATCH", {
       status: "Archived", admin_notes: "x".repeat(2001)
     })).status, 400);
@@ -237,7 +239,9 @@ test("D1 create, list, patch and delete round trip", { skip: !studio }, async ()
     assert.equal(updated.status, "Won");
     assert.equal(updated.admin_notes, "Verified");
   } finally {
-    assert.equal((await request(endpoint + "/" + lead.id, "DELETE")).status, 200);
+    assert.equal((await request(endpoint + "/" + lead.id, "DELETE", {
+      previous: { status: "Won", admin_notes: "Verified" }
+    })).status, 200);
   }
 });
 
