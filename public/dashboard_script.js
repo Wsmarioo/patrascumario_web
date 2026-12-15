@@ -480,15 +480,27 @@ csvFileInput.addEventListener("change", async () => {
   invalidateCsvPreview();
   const revision = csvRevision;
   csvText.value = "";
+  csvPreviewBtn.disabled = true;
+  csvStatus.textContent = "Reading CSV…";
   try {
     const content = await file.text();
-    if (revision === csvRevision) csvText.value = content;
+    if (revision !== csvRevision) return;
+    csvText.value = content;
+    csvStatus.textContent = "";
   } catch {
-    if (revision === csvRevision) csvStatus.textContent = "Could not read the CSV file.";
+    if (revision !== csvRevision) return;
+    csvFileInput.value = "";
+    csvStatus.textContent = "Could not read the CSV file.";
+  } finally {
+    if (revision === csvRevision) csvPreviewBtn.disabled = false;
   }
 });
 
-csvText.addEventListener("input", invalidateCsvPreview);
+csvText.addEventListener("input", () => {
+  invalidateCsvPreview();
+  csvPreviewBtn.disabled = false;
+  csvFileInput.value = "";
+});
 
 function renderCsvPreview(data) {
   csvPreviewResults.replaceChildren();

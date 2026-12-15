@@ -156,7 +156,26 @@ function exercise() {
     document.querySelector("[data-tab=leads]").click(); await wait();
     // A delayed preview must never authorize a different CSV.
     const csv = el("csv-text"), confirmImport = el("csv-commit-btn");
+    // A slow file read must not be invalidated by an early preview click.
+    const file = el("csv-file"), previewButton = el("csv-preview-btn");
+    let finishRead, failRead;
+    Object.defineProperty(file, "files", {configurable:true, value:[{
+      text: () => new Promise((resolve, reject) => { finishRead = resolve; failRead = reject; })
+    }]});
+    file.dispatchEvent(new Event("change"));
+    if (!previewButton.disabled || !confirmImport.disabled) return;
+    previewButton.click();
+    finishRead("business_name\nShop A"); await wait();
+    if (previewButton.disabled || csv.value !== "business_name\nShop A" || !confirmImport.disabled) return;
+    file.dispatchEvent(new Event("change"));
+    failRead(new Error("Read failed")); await wait();
+    if (previewButton.disabled || !el("csv-status").textContent.includes("Could not read")) return;
+    file.dispatchEvent(new Event("change"));
     csv.value = "business_name\nShop A";
+    csv.dispatchEvent(new Event("input"));
+    finishRead("business_name\nOld"); await wait();
+    delete file.files;
+    if (previewButton.disabled || csv.value !== "business_name\nShop A") return;
     el("csv-preview-btn").click();
     csv.value = "business_name\nShop B";
     csv.dispatchEvent(new Event("input"));
