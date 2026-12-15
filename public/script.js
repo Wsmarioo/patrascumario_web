@@ -7,6 +7,8 @@ const contactLabel = document.querySelector("#contact-label");
 const pickers = document.querySelectorAll("[data-region-picker]");
 const prompt = document.querySelector("#region-prompt");
 const feedback = document.querySelector("#feedback");
+const themeToggle = document.querySelector("#theme-toggle");
+const previewImg = document.querySelector("[data-preview-img]");
 const methods = {
   Facebook: { type: "url", key: "facebookValue", autocomplete: "url" },
   Email: { type: "email", key: "emailValue", autocomplete: "email" },
@@ -25,7 +27,33 @@ function showRetryTime() {
     : "Too many attempts. Email me directly or try again after");
   feedback.textContent = label + " " + new Date(retryAt).toLocaleTimeString() + ".";
 }
-let regions;
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  if (!themeToggle) return;
+  const isDark = theme === "dark";
+  themeToggle.setAttribute("aria-pressed", String(isDark));
+  themeToggle.textContent = isDark ? "Light" : "Dark";
+  themeToggle.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
+}
+
+function setupTheme() {
+  const current = document.documentElement.dataset.theme
+    || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  applyTheme(current);
+  if (themeToggle) {
+    themeToggle.addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("pm_theme", next); } catch { /* Storage can be disabled. */ }
+      applyTheme(next);
+    });
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", event => {
+    let saved = null;
+    try { saved = localStorage.getItem("pm_theme"); } catch { /* Ignore storage errors. */ }
+    if (saved !== "dark" && saved !== "light") applyTheme(event.matches ? "dark" : "light");
+  });
+}
 
 function updateContact(clearValue = false) {
   const config = methods[method.value];
@@ -42,6 +70,8 @@ function updateContact(clearValue = false) {
   if (clearValue) contact.value = "";
 }
 
+let regions;
+
 function applyRegion(next) {
   const config = regions[next];
   region = next;
@@ -52,11 +82,20 @@ function applyRegion(next) {
   for (const picker of pickers) picker.value = next;
   for (const element of document.querySelectorAll("[data-region-label]")) element.textContent = config.label;
   document.querySelector("[data-demo]").href = config.demo;
+  if (previewImg && config.previewImage) {
+    previewImg.src = config.previewImage;
+    previewImg.alt = config.copy.previewAlt || previewImg.alt;
+  }
   document.title = config.copy.title;
   meta("description").content = config.copy.desc;
   for (const [key, value] of Object.entries({
-    title: config.copy.title, description: config.copy.desc, locale: config.locale
-  })) document.querySelector('meta[property="og:' + key + '"]').content = value;
+    title: config.copy.title, description: config.copy.desc,
+    image: location.origin + (config.previewImage || "/assets/barber_preview.webp"),
+    locale: config.locale
+  })) {
+    const tag = document.querySelector('meta[property="og:' + key + '"]');
+    if (tag) tag.content = value;
+  }
   if (!contact.value) method.value = config.method;
   updateContact();
   form.elements.region.value = next;
@@ -92,6 +131,10 @@ async function setupRegions() {
       picker.addEventListener("change", () => saveRegion(picker.value));
     }
     document.querySelector("#confirm-region").addEventListener("click", () => saveRegion(region));
+    document.querySelector("#dismiss-region")?.addEventListener("click", () => {
+      confirmed = true;
+      prompt.hidden = true;
+    });
     if (!confirmed) setTimeout(() => { prompt.hidden = confirmed; }, 700);
   } catch {
     // The edge-rendered page and form remain usable.
@@ -233,4 +276,5 @@ if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: re
     if (section.getBoundingClientRect().top >= innerHeight) observer.observe(section);
   }
 }
+setupTheme();
 setupRegions();

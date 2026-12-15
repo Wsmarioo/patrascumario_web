@@ -54,12 +54,17 @@ export function renderHome(response, state, origin) {
     } })
     .on('input[name="region"]', { element: el => el.setAttribute("value", region) })
     .on("[data-demo]", { element: el => el.setAttribute("href", config.demo) })
+    .on("[data-preview-img]", { element(el) {
+      el.setAttribute("src", config.previewImage);
+      el.setAttribute("alt", config.copy.previewAlt);
+    } })
     .on("meta[content]", { element(el) {
       const values = {
         description: config.copy.desc,
         "og:type": "website",
         "og:title": config.copy.title,
         "og:description": config.copy.desc,
+        "og:image": origin + config.previewImage,
         "og:locale": config.locale,
         "og:url": origin + "/"
       };
