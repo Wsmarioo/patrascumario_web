@@ -12,7 +12,8 @@
 	},
 	"vars": {
 		"REQUIRE_CF_ACCESS": "true",
-		"RUNTIME_ENV": "production"
+		"RUNTIME_ENV": "production",
+		"ENABLE_PROVIDER_DELIVERY": "false"
 	},
 	"d1_databases": [
 		{

@@ -6,7 +6,7 @@ const US = {
   "preview": "Request a Preview",
   "avail": "Solo web developer · Barber & local shop sites",
   "headline": "Fast, conversion-ready websites for barbershops & local shops.",
-  "intro": "I’m a solo developer building fast, mobile-first sites from your existing Maps profile and prices. Explore the live barbershop demo first, then request a free tailored preview if it fits your shop.",
+  "intro": "I’m a solo developer building sites designed for phones first — fast and easy to check prices and book from any mobile screen. Explore the live barbershop demo first, then request a free tailored preview if it fits your shop.",
   "see": "See Live Demo",
   "open": "Open live demo",
   "shop": "Stillwell Barbers",
@@ -28,13 +28,13 @@ const US = {
   "bookingB": "A fixed mobile button can call or open Booksy, Fresha or Square.",
   "own": "Ownership & control",
   "ownA": "Social platforms decide how posts are shown and when their layouts change.",
-  "ownB": "You own your domain and control the page, with fast static hosting and no monthly platform fees.",
+  "ownB": "You own your domain and control the page, on fast static hosting with no mandatory monthly platform or subscription fees (you only pay your own domain renewal; annual updates are optional).",
   "package": "One clear package",
   "price": "$350 – $450",
   "offer": "A custom-coded, one-page static website for your business.",
   "delivery": "Delivery in 24–48 hours after I receive your materials",
   "revisions": "2 rounds of revisions included",
-  "hosting": "Custom domain connection and static hosting at $0/mo",
+  "hosting": "Custom domain connection on free static hosting — no mandatory monthly platform fees (you only pay your own domain renewal; optional annual care/updates if needed)",
   "payment": "30% upfront · 70% upon approval",
   "needTitle": "What I need from you",
   "maps": "Your Google Maps listing link",
@@ -64,8 +64,8 @@ const US = {
   "step1": "Send your Maps link and prices",
   "step2": "Review your working preview in 24–48 hours",
   "step3": "Approve it and connect your domain",
-  "mobile": "Mobile-first · 375px",
-  "seo": "LocalBusiness SEO",
+  "mobile": "Built for phones first",
+  "seo": "Google & Maps ready",
   "region": "Region and currency",
   "confirm": "Yes, keep it",
   "prompt": "Your selected region is",
@@ -80,26 +80,24 @@ const US = {
   "facebookError": "Enter a Facebook profile or Page link from facebook.com or fb.me.",
   "emailError": "Enter a complete email address, such as name@example.com.",
   "phoneError": "Enter your WhatsApp number with a country code, such as +44 7700 900123.",
-  "monthly": "$0/mo"
+  "monthly": "No mandatory monthly fees"
 };
 
 const UK = {
   ...US,
-  "intro": "Give people searching on their phones one page with your services, prices and a direct way to book.",
   "price": "£300 – £380",
   "offer": "A one-page static website customised for your business.",
-  "hosting": "Custom domain connection and static hosting at £0/mo",
-  "monthly": "£0/mo"
+  "hosting": "Custom domain connection on free static hosting — no mandatory monthly platform fees (you only pay your own domain renewal; optional annual care/updates if needed)",
+  "monthly": "No mandatory monthly fees"
 };
 
 const EU = {
   ...US,
-  "intro": "A dedicated one-page site makes your services, prices and booking options easy to find on a phone.",
   "bookingB": "A fixed mobile button can call or open Booksy, Fresha, Treatwell or WhatsApp.",
   "price": "€350 – €420",
-  "hosting": "Custom domain connection and static hosting at €0/mo",
+  "hosting": "Custom domain connection on free static hosting — no mandatory monthly platform fees (you only pay your own domain renewal; optional annual care/updates if needed)",
   "publicBooking": "Your public booking link (Booksy, Fresha, Treatwell or WhatsApp), or your phone or WhatsApp number",
-  "monthly": "€0/mo"
+  "monthly": "No mandatory monthly fees"
 };
 
 const RO = {
@@ -110,7 +108,7 @@ const RO = {
   "preview": "Solicitați o previzualizare",
   "avail": "Dezvoltator web independent · Site-uri pentru frizerii",
   "headline": "Site-uri rapide și clare pentru frizerii și afaceri locale.",
-  "intro": "Sunt dezvoltator web independent și construiesc site-uri rapide, gândite pentru telefon, pornind de la profilul tău de Google Maps și lista de prețuri. Vezi mai întâi demo-ul de frizerie, apoi cere o previzualizare gratuită.",
+  "intro": "Sunt dezvoltator web independent și construiesc site-uri gândite întâi pentru telefon — rapide și ușor de folosit pentru a vedea prețurile și a programa de pe orice ecran mobil. Vezi mai întâi demo-ul de frizerie, apoi cere o previzualizare gratuită.",
   "see": "Vezi demo-ul live",
   "open": "Deschide demo-ul",
   "shop": "Atelier 24 Barbers",
@@ -132,13 +130,13 @@ const RO = {
   "bookingB": "Clienții vă pot suna de pe site sau se pot programa prin Mero, Stailer, Notino sau WhatsApp.",
   "own": "Proprietate și control",
   "ownA": "Platformele sociale decid cine vede postările și când se schimbă aspectul paginii.",
-  "ownB": "Domeniul vă aparține și controlați pagina, cu găzduire statică rapidă și fără abonament lunar de platformă.",
+  "ownB": "Domeniul îți aparține și controlezi pagina, pe găzduire statică rapidă și fără abonament lunar obligatoriu de platformă (plătești doar reînnoirea domeniului; actualizările anuale sunt opționale).",
   "package": "Un singur pachet",
   "price": "500 – 600 RON",
   "offer": "Un site static de o pagină, scris special pentru afacerea dumneavoastră.",
   "delivery": "Livrare în 24–48 de ore de la primirea materialelor",
   "revisions": "2 runde de modificări incluse",
-  "hosting": "Conectarea domeniului propriu și găzduire la 0 lei pe lună",
+  "hosting": "Conectarea domeniului propriu pe găzduire statică gratuită — fără abonament lunar obligatoriu de platformă (plătești doar reînnoirea propriului domeniu; mentenanța anuală este opțională)",
   "payment": "30% avans · 70% la aprobare",
   "needTitle": "Ce am nevoie să îmi trimiteți",
   "maps": "Linkul profilului dumneavoastră de pe Google Maps",
@@ -168,8 +166,8 @@ const RO = {
   "step1": "Trimiteți linkul de pe Maps și prețurile",
   "step2": "Verificați versiunea funcțională în 24–48 de ore",
   "step3": "Aprobați site-ul și conectați domeniul",
-  "mobile": "Pentru telefon · 375px",
-  "seo": "SEO cu LocalBusiness",
+  "mobile": "Gândit întâi pentru telefon",
+  "seo": "Pregătit pentru Google și Maps",
   "region": "Regiune și monedă",
   "confirm": "Da, păstrați regiunea",
   "prompt": "Regiunea selectată este",
@@ -184,7 +182,7 @@ const RO = {
   "facebookError": "Introduceți linkul profilului sau paginii de Facebook de pe facebook.com sau fb.me.",
   "emailError": "Introduceți o adresă de e-mail completă, de exemplu nume@example.com.",
   "phoneError": "Introduceți numărul cu prefix internațional. Pentru România, înlocuiți primul 0 cu +40.",
-  "monthly": "0 lei/lună"
+  "monthly": "Fără abonament lunar obligatoriu"
 };
 
 const copy = { US, UK, EU, RO };
