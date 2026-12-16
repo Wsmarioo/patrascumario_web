@@ -19,7 +19,7 @@
 		{
 			"binding": "DB",
 			"database_name": "patrascumario_leads_staging",
-			"database_id": "REPLACE_WITH_STAGING_D1_DATABASE_ID",
+			"database_id": "352a3193-ac61-4638-8010-6380043d3c07",
 			"migrations_dir": "migrations"
 		}
 	]
