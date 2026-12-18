@@ -50,6 +50,14 @@ function exercise() {
     if (url.pathname === "/api/admin/suppressions" && method === "POST") {
       throw new TypeError("Failed to fetch");
     }
+    // Two queue records on separate API pages exercise partial PATCHes.
+    if (method === "PATCH" && ["/api/admin/leads/3", "/api/admin/leads/125"].includes(url.pathname)) {
+      const row = rows[Number(url.pathname.split("/").pop()) - 1];
+      const patch = JSON.parse(init.body);
+      if (row.version !== patch.version) return Response.json({ error: "Stale" }, { status: 409 });
+      Object.assign(row, patch, { version: row.version + 1 });
+      return Response.json({ lead: row });
+    }
     if (url.pathname === "/api/admin/leads/1" && method === "PATCH") {
       return Response.json({error:"Stale lead version"}, {status:409});
     }
@@ -287,6 +295,43 @@ function exercise() {
     autoForm.dispatchEvent(new Event("submit")); await wait();
     if (autoState.enrichment_enabled !== "true") return;
 
+    // Exercise the queue without navigating to WhatsApp.
+    const batch = "batch:wave2_uk_barber";
+    const day = new Date().toISOString().slice(0, 10);
+    const mobile = { business_name: "LEO'S BARBER", city: "London", contact_method: "Phone",
+      contact_value: "447700900001", status: "Discovered", website_condition: "none",
+      notes: batch, reviews_count: 423, version: 1 };
+    Object.assign(rows[2], mobile);
+    Object.assign(rows[3], mobile, { contact_value: "442079460001" });
+    Object.assign(rows[4], mobile, { notes: "Not Working" });
+    Object.assign(rows[124], mobile, { contact_value: "40712345678", website_condition: "broken" });
+    document.querySelector("[data-tab=leads]").click(); await wait();
+    el("queue-refresh").click(); await wait();
+    const ready = el("queue-presets").querySelector("[value=ready]");
+    ready.click();
+    const count = () => Number(ready.querySelector("b").textContent);
+    const row = () => el("crm-leads").firstElementChild;
+    const link = () => row().querySelector(".queue-wa");
+    if (count() !== 2 || !link().href.includes("LEO%27S%20BARBER") ||
+        !link().href.includes("423") || el("crm-leads").children.length !== 2) return;
+    const template = row().querySelector(".queue-template");
+    template.value = "price";
+    template.dispatchEvent(new Event("change"));
+    if (!link().href.includes("%C2%A3320")) return;
+    row().querySelector(".queue-preview").click();
+    const waDraft = row().querySelector(".queue-message");
+    waDraft.value = "Edited & ready";
+    waDraft.dispatchEvent(new Event("input"));
+    if (waDraft.hidden || new URL(link().href).searchParams.get("text") !== waDraft.value) return;
+    row().querySelector(".queue-contact").click(); await wait();
+    if (count() !== 1 || rows[2].status !== "Contacted" ||
+        rows[2].notes !== batch + " | WA opener sent " + day) return;
+    row().querySelector(".queue-bad").click(); await wait();
+    if (count() || rows[124].status !== "Discovered" ||
+        rows[124].notes !== batch + " | WA number not working (" + day + ")") return;
+    el("queue-presets").querySelector("[value=landline]").click();
+    if (el("crm-leads").children.length !== 1 || link().hasAttribute("href")) return;
+
     document.body.dataset.audit = "passed";
   };
 }
@@ -298,5 +343,5 @@ try {
     "--host-resolver-rules=MAP * ~NOTFOUND", "--user-data-dir=" + join(dir, "profile"), "--virtual-time-budget=4000",
     "--dump-dom", pathToFileURL(file).href], { maxBuffer: 12_000_000, encoding: "utf8", timeout: 30000 });
   assert.match(dom.slice(0, 2000), /data-audit="passed"/);
-  console.log("Dashboard inquiry save recovery, pagination, totals, conversations, discovery/enrichment, and automation controls passed in Chromium.");
+  console.log("Dashboard inquiry save recovery, pagination, totals, outreach queue, conversations, discovery/enrichment, and automation controls passed in Chromium.");
 } finally { rmSync(dir, { recursive: true, force: true }); }

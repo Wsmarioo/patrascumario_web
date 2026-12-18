@@ -223,6 +223,177 @@ function updateCrmSummary() {
   document.getElementById("crm-converted").textContent = crmCounts.converted;
 }
 
+// Treat a mobile pattern as a draft destination, never as proof of WhatsApp or consent.
+function classifyPhone(lead) {
+  const raw = String(lead.contact_value || "").trim();
+  if (!/^\+?[\d\s().-]+$/.test(raw) || ["Email", "Facebook"].includes(lead.contact_method))
+    return { kind: "missing" };
+  let digits = raw.replace(/\D/g, "").replace(/^00/, "");
+  if (digits.length < 10 || digits.length > 15) return { kind: "missing" };
+  if (/^07\d{9}$/.test(digits)) digits = "44" + digits.slice(1);
+  if (/^07\d{8}$/.test(digits) && /^(RO|Romania|România)$/i.test(lead.country)) digits = "40" + digits.slice(1);
+  const mobile = /^(447\d{9}|407\d{8}|3538[35679]\d{7}|33[67]\d{8}|346\d{8})$/.test(digits);
+  return { digits, kind: mobile ? "mobile" : "landline" };
+}
+
+const queuePresets = {
+  ready: lead => lead.status === "Discovered" && classifyPhone(lead).kind === "mobile" &&
+    ["none", "social_only", "broken"].includes(lead.website_condition) && !/not working/i.test(lead.notes),
+  contacted: lead => lead.status === "Contacted",
+  // The current CRM stores active replies under In Discussion.
+  discussion: lead => ["In Discussion", "Replied", "Preview Sent"].includes(lead.status),
+  landline: lead => lead.status === "Discovered" && classifyPhone(lead).kind === "landline",
+  all: () => true
+};
+const queueButtons = document.querySelectorAll("#queue-presets button");
+const crmCity = document.querySelector("#crm-city");
+let activePreset;
+let queueRows = [];
+let loadSequence = 0;
+
+// Apply the same filters to every count before slicing the selected page.
+function showQueue(reset = false) {
+  if (!crmLoaded) return;
+  const q = crmSearch.value.trim().toLowerCase();
+  const rows = queueRows.filter(row =>
+    (!crmFilterStatus.value || row.status === crmFilterStatus.value) &&
+    (!crmFilterNiche.value || row.niche === crmFilterNiche.value) &&
+    (!crmCity.value || row.city === crmCity.value) &&
+    (!crmFilterEligible.value || String(row.outreach_eligible) === crmFilterEligible.value) &&
+    [row.business_name, row.city, row.contact_value, row.notes].some(v => (v || "").toLowerCase().includes(q)));
+  activePreset ??= rows.some(queuePresets.ready) ? "ready" : "all";
+  for (const button of queueButtons) {
+    button.setAttribute("aria-pressed", String(button.value === activePreset));
+    button.querySelector("b").textContent = rows.filter(queuePresets[button.value]).length;
+  }
+  const matches = rows.filter(queuePresets[activePreset]);
+  const page = crmPages.start(reset);
+  if (!crmPages.accept(page, matches.length)) return;
+  crmLeads = matches.slice(page.offset, page.offset + pageSize);
+  renderCrmLeads(matches.length);
+}
+for (const button of queueButtons) button.onclick = () => {
+  activePreset = button.value;
+  showQueue(true);
+};
+
+// Store only edited drafts for the current page session, keyed by recipient and lead.
+const waDrafts = new Map();
+const pendingActions = new Set();
+function messagesFor(lead) {
+  const shop = lead.business_name + (lead.city ? " in " + lead.city : "");
+  const reviews = lead.reviews_count == null ? "" : ` I noticed your ${lead.reviews_count} Google reviews.`;
+  return {
+    greenfield: `Hi, Mario here. I came across ${shop}.${reviews} Would you like to see a one-page site for your shop with prices, directions and a WhatsApp booking button? No booking app needed.`,
+    booksy: `Hi, Mario here. I found ${shop}. I build one-page sites that show your cuts, prices and directions, then link straight to your Booksy or Fresha page. Can I send you an example?`,
+    demo: "Here’s the example I mentioned: https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=en\nI’d adapt it to your photos, services and booking link. What do you think?",
+    price: "It’s a flat £320 one-time fee, including two rounds of revisions. The deposit is 30% (£96), with the remaining 70% (£224) due when the site goes live."
+  };
+}
+
+let toastTimer;
+function queueToast(message) {
+  const toast = document.querySelector("#queue-toast");
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 3200);
+}
+
+function bindOutreach(card, lead) {
+  const find = sel => card.querySelector(sel);
+  const { kind, digits } = classifyPhone(lead);
+  const phone = find(".queue-phone");
+  phone.dataset.kind = kind;
+  phone.textContent = { mobile: "WA", landline: "Landline", missing: "No phone" }[kind];
+  find(".queue-site").textContent = lead.website_condition || "unknown";
+  find(".queue-rating").textContent = `${lead.rating ?? "—"} ★ (${lead.reviews_count ?? "—"})`;
+  find(".queue-status").textContent = lead.status;
+
+  const select = find(".queue-template");
+  const editor = find(".queue-message");
+  const link = find(".queue-wa");
+  const toggle = find(".queue-preview");
+  const templates = messagesFor(lead);
+  const key = lead.id + ":" + digits;
+  const draft = waDrafts.get(key) || { template: "greenfield", edits: {} };
+  const blocked = lead.status === "Opted Out" || lead.eligibility_basis === "suppressed";
+  function updateLink() {
+    const enabled = kind === "mobile" && !blocked && !card.dataset.invalidated && editor.value.trim();
+    link.setAttribute("aria-disabled", String(!enabled));
+    if (enabled) link.href = "https://wa.me/" + digits + "?text=" + encodeURIComponent(editor.value).replaceAll("'", "%27");
+    else link.removeAttribute("href");
+  }
+  function fillDraft() {
+    editor.value = draft.edits[select.value] ?? templates[select.value];
+    updateLink();
+  }
+  select.value = draft.template;
+  select.onchange = () => {
+    draft.template = select.value;
+    waDrafts.set(key, draft);
+    fillDraft();
+  };
+  editor.oninput = () => {
+    draft.edits[select.value] = editor.value;
+    waDrafts.set(key, draft);
+    updateLink();
+  };
+  toggle.onclick = () => {
+    editor.hidden = !editor.hidden;
+    toggle.setAttribute("aria-expanded", String(!editor.hidden));
+    if (!editor.hidden) editor.focus();
+  };
+  fillDraft();
+
+  // Patch only the intended fields. Avoid truncating notes or overwriting another edit.
+  const contacted = find(".queue-contact");
+  const bad = find(".queue-bad");
+  function syncButtons() {
+    const busy = pendingActions.has(lead.id) || !!card.dataset.invalidated;
+    contacted.disabled = busy || blocked || lead.status === "Contacted";
+    bad.disabled = busy || !digits || /not working/i.test(lead.notes);
+  }
+  syncButtons();
+  contacted.onclick = () => record(true);
+  bad.onclick = () => record(false);
+  async function record(sent) {
+    if (pendingActions.has(lead.id) || card.dataset.invalidated || find('[type="submit"]').disabled) return;
+    if (leadNoteDrafts.has(lead.id)) return queueToast("Save or reconcile your note first.");
+    const date = new Date().toISOString().slice(0, 10);
+    const entry = sent ? "WA opener sent " + date : "WA number not working (" + date + ")";
+    const notes = lead.notes ? lead.notes + " | " + entry : entry;
+    if (notes.length > 2000) return queueToast("Shorten the note first. The limit is 2,000 characters.");
+    pendingActions.add(lead.id);
+    syncButtons();
+    const form = find("form");
+    for (const field of form.elements) field.disabled = true;
+    try {
+      const patch = { version: lead.version, notes };
+      if (sent) patch.status = "Contacted";
+      const { lead: saved } = await api(crmLeadsEndpoint + "/" + lead.id, {
+        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch)
+      });
+      if (saved?.id !== lead.id || !Number.isSafeInteger(saved.version) || saved.version <= lead.version) throw new Error("Unconfirmed lead update");
+      if (saved.status === "Opted Out" || (lead.outreach_eligible && !saved.outreach_eligible)) {
+        notifyApprovalChange();
+        await loadCrmLeads();
+      } else if (crmLoaded && queueRows.includes(lead)) {
+        crmCounts.contacted += Number(saved.status === "Contacted") - Number(lead.status === "Contacted");
+        crmCounts.converted += Number(saved.status === "Converted") - Number(lead.status === "Converted");
+        Object.assign(lead, saved);
+      } else if (crmLoaded) await loadCrmLeads();
+      queueToast(lead.business_name + " · " + (sent ? saved.status : "Bad number recorded"));
+    } catch (err) {
+      if ([404,409].includes(err.status) || unconfirmedWrite(err)) invalidateApprovals();
+      queueToast(err.message);
+    } finally {
+      pendingActions.delete(lead.id);
+      if (crmLoaded) showQueue();
+    }
+  }
+}
+
 function renderCrmLeads(totalFiltered = crmLeads.length) {
   crmContainer.replaceChildren();
   crmFeedback.textContent = crmLeads.length
@@ -287,7 +458,7 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const controls = [...form.elements];
-      if (controls.some(control => control.disabled)) return;
+      if (controls.some(control => control.disabled) || pendingActions.has(lead.id)) return;
       controls.forEach(control => { control.disabled = true; });
       const withdrawing = statusSel.value === "Opted Out" ||
         (lead.outreach_eligible && !form.elements.outreach_eligible.checked);
@@ -351,11 +522,16 @@ function renderCrmLeads(totalFiltered = crmLeads.length) {
       }
     });
 
+    if (pendingActions.has(lead.id)) {
+      for (const field of form.elements) field.disabled = true;
+    }
+    bindOutreach(card, lead);
     crmContainer.append(card);
   }
 }
 
-const crmPages=pager("crm",loadCrmLeads);
+const crmPages = pager("crm", showQueue);
+document.querySelector("#queue-refresh").onclick = () => loadCrmLeads();
 
 // Signal a change only. Never broadcast contact details or approval evidence.
 const suppressionUpdates = typeof BroadcastChannel === "function"
@@ -364,11 +540,14 @@ const suppressionUpdates = typeof BroadcastChannel === "function"
 function invalidateApprovals() {
   crmLoaded = false;
   suppressionsLoaded = false;
-  crmPages.start(false); // Discard any lead response requested before invalidation.
+  loadSequence++; // Discard any lead response requested before invalidation.
   document.getElementById("crm-eligible").textContent = "—";
   crmFeedback.textContent = "Approvals need review. Copy any unsaved notes, then reopen Leads before contacting anyone.";
   for (const card of crmContainer.children) {
     card.dataset.invalidated = "true";
+    card.querySelector(".queue-wa").removeAttribute("href");
+    card.querySelector(".queue-wa").setAttribute("aria-disabled", "true");
+    for (const button of card.querySelectorAll(".queue-contact, .queue-bad")) button.disabled = true;
     card.querySelector(".crm-elig").textContent = "Recheck before contact";
     const approval = card.querySelector("[name=outreach_eligible]");
     approval.checked = false;
@@ -409,30 +588,38 @@ async function saveSuppression(payload) {
   notifyApprovalChange();
 }
 
-async function loadCrmLeads(reset=false) {
-  const page=crmPages.start(reset);
+// Read all CRM pages once per refresh so presets include matches beyond page one.
+async function loadCrmLeads(reset = false) {
+  const request = ++loadSequence;
   crmFeedback.textContent = "Loading leads…";
   try {
-    const params = new URLSearchParams({ limit: pageSize, offset: page.offset });
-    if (crmFilterStatus.value) params.set("status", crmFilterStatus.value);
-    if (crmFilterNiche.value) params.set("niche", crmFilterNiche.value);
-    if (crmFilterEligible.value !== "") params.set("eligible", crmFilterEligible.value);
-    if (crmSearch.value.trim()) params.set("q", crmSearch.value.trim());
-    const data = await api(`${crmLeadsEndpoint}?${params.toString()}`);
-    if (!crmPages.accept(page,data.total)) return;
-    crmLeads = data.leads;
-    if (data.counts) crmCounts = data.counts;
+    const rows = new Map();
+    let offset = 0;
+    let data;
+    do {
+      data = await api(crmLeadsEndpoint + "?limit=200&offset=" + offset);
+      if (request !== loadSequence) return;
+      for (const row of data.leads) rows.set(row.id, row);
+      offset += data.leads.length;
+    } while (data.leads.length && offset < data.total);
+    queueRows = [...rows.values()];
+    crmCounts = data.counts || crmCounts;
+    const city = crmCity.value;
+    crmCity.replaceChildren(new Option("All cities", ""));
+    const cities = new Set(queueRows.map(row => row.city).filter(Boolean));
+    for (const value of [...cities].sort()) crmCity.add(new Option(value, value));
+    if (cities.has(city)) crmCity.value = city;
     crmLoaded = true;
-    renderCrmLeads(data.total);
+    showQueue(reset);
   } catch (err) {
-    crmFeedback.textContent = `Could not load leads: ${err.message}`;
+    if (request === loadSequence) crmFeedback.textContent = "Could not load leads. " + err.message;
   }
 }
 
-for (const el of [crmFilterStatus, crmFilterNiche, crmFilterEligible]) {
-  el.addEventListener("change", loadCrmLeads);
+for (const el of [crmFilterStatus, crmFilterNiche, crmFilterEligible, crmCity]) {
+  el.addEventListener("change", () => showQueue(true));
 }
-crmSearch.addEventListener("input", loadCrmLeads);
+crmSearch.addEventListener("input", () => showQueue(true));
 
 const addLeadForm = document.querySelector("#add-lead-form");
 const addLeadStatus = document.querySelector("#add-lead-status");

@@ -190,3 +190,59 @@ html:has(body.admin-page) {
   .summary, .summary-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lead-card, .crm-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
+
+/* Outreach presets and dense rows use the dashboard's existing dark palette. */
+#queue-presets, .queue-line { display:flex; flex-wrap:wrap; gap:6px; }
+#queue-presets { margin:14px 0 6px; }
+#queue-presets button, .queue-line button, .queue-line a {
+  display:inline-flex; align-items:center; justify-content:center;
+  padding:6px 10px; min-height:34px; border:1px solid var(--input-border);
+  background:var(--surface-muted); color:var(--ink); border-radius:6px;
+  font-size:.8rem; font-weight:600; text-decoration:none; cursor:pointer;
+}
+#queue-presets button { border-radius:20px; gap:8px; }
+#queue-presets b { color:#b1bac4; font-variant-numeric:tabular-nums; }
+#queue-presets [aria-pressed=true], .queue-phone[data-kind=mobile] {
+  color:#7ee787; background:#123321; border-color:#2ea043;
+}
+#queue-presets [aria-pressed=true] b { color:inherit; }
+#queue-presets button:hover, .queue-line :is(button,a):hover { border-color:#8b949e; }
+.queue-line a[href] { background:var(--action); color:white; border-color:#2ea043; }
+.queue-line a:not([href]) { opacity:.45; cursor:not-allowed; }
+.queue-line .queue-preview { font-size:1.1rem; line-height:1; }
+.queue-line .queue-bad { color:#ffa198; }
+.queue-line select, .queue-contact { flex:1; width:auto; min-width:0; }
+.queue-tools { display:grid; gap:7px; grid-template-columns:minmax(0,1fr); }
+.queue-tools [hidden], #crm-leads .row-status:empty { display:none; }
+.queue-site { color:#79c0ff; }
+.queue-rating, .queue-phone[data-kind=landline] { color:#e3b341; }
+#crm-leads { grid-template-columns:minmax(0,1fr); }
+#crm-leads .lead-card { gap:8px 16px; overflow-wrap:anywhere; }
+.queue-details, #crm-leads .row-status { grid-column:1/-1; }
+.queue-details summary { font-size:.8rem; cursor:pointer; color:#79c0ff; }
+.queue-details form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); margin-top:10px; }
+.queue-details .actions { grid-column:1/-1; flex-wrap:wrap; }
+#queue-toast { position:fixed; z-index:20; bottom:20px; right:16px; max-width:90vw; background:#21262d;
+  border:1px solid #3fb950; border-radius:6px; padding:10px 16px; color:white; pointer-events:none; }
+#crm-city { max-width:220px; }
+@media (max-width:950px) {
+  #crm-leads .lead-card { grid-template-columns:minmax(0,1fr); }
+  .queue-line :is(button,a,select), #queue-presets button, .queue-details summary { min-height:44px; }
+  .queue-line .queue-preview { min-width:44px; }
+  .queue-line .queue-bad { padding-inline:20px; }
+  .queue-tools textarea { font-size:16px; }
+  #tab-leads .toolbar label { min-width:0; max-width:100%; }
+}
+
+/* Keep the phone viewport available for the active lead while scrolling. */
+@media (max-width:760px) {
+  .admin-page:has(#tab-leads:not([hidden])) header { position:static; }
+  #tab-leads .summary { display:flex; flex-wrap:wrap; gap:4px; }
+  #tab-leads .summary div { flex:1 1 98px; padding:6px; }
+  #tab-leads .summary dt { font-size:.65rem; }
+  #tab-leads .summary dd { font-size:1.1rem; }
+  #tab-leads .crm-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
+  #tab-leads .toolbar > label, #crm-city { width:100%; max-width:100%; }
+  #crm-leads .lead-contact { display:flex; flex-wrap:wrap; gap:6px 12px; }
+  #crm-leads .crm-reasons { font-size:.72rem; }
+}

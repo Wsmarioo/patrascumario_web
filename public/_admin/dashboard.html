@@ -121,6 +121,7 @@
               <option>Rejected</option><option>Cold</option><option>Opted Out</option>
             </select>
           </label>
+          <label>City <select id="crm-city"><option value="">All cities</option></select></label>
           <label>Niche
             <select id="crm-filter-niche">
               <option value="">All niches</option>
@@ -140,7 +141,18 @@
         </div>
         <label>Search leads <input id="crm-search" type="search" placeholder="Business, city, contact or notes"></label>
       </div>
+      <!-- Queue counts reflect the combined CRM filters. -->
+      <div id="queue-presets" role="group" aria-label="Outreach presets">
+        <button type="button" value="ready">Ready to Send <b></b></button>
+        <button type="button" value="contacted">Contacted <b></b></button>
+        <button type="button" value="discussion" title="Includes In Discussion">Replied / Preview <b></b></button>
+        <button type="button" value="landline">Landline Only <b></b></button>
+        <button type="button" value="all">All <b></b></button>
+      </div>
+      <small>Ready matches phone and website criteria only. Check permission before messaging. Open WA creates a draft.</small>
+      <div id="queue-toast" role="status" hidden></div>
       <p id="crm-feedback" role="status">Open Leads tab to load.</p>
+      <button type="button" class="copy" id="queue-refresh">Refresh leads</button>
       <button type="button" id="crm-prev" disabled>Previous page</button> <button type="button" id="crm-next" disabled>Next page</button>
       <div id="crm-leads"></div>
     </section>
@@ -285,44 +297,66 @@
         <h2></h2>
         <p><span class="badge crm-niche"></span> <span class="badge crm-score"></span> <span class="badge crm-elig"></span></p>
         <p class="crm-loc"></p>
+        <p><span class="badge queue-rating"></span> <span class="badge queue-site"></span> <span class="badge queue-status"></span></p>
         <a class="listing crm-website" hidden target="_blank" rel="noopener noreferrer">Website ↗</a>
       </div>
       <div class="lead-contact">
-        <strong class="method"></strong>
+        <div><span class="badge queue-phone"></span> <strong class="method"></strong></div>
         <span class="contact-value"></span>
         <p class="crm-reasons"></p>
       </div>
-      <form class="lead-edit">
-        <label>Status <select name="status"></select></label>
-        <label>Website condition
-          <select name="website_condition">
-            <option value="none">none</option>
-            <option value="broken">broken</option>
-            <option value="social_only">social_only</option>
-            <option value="poor_mobile">poor_mobile</option>
-            <option value="adequate">adequate</option>
-            <option value="unknown">unknown</option>
+      <!-- Drafting and recording contact are independent actions. -->
+      <div class="queue-tools">
+        <div class="queue-line">
+          <select class="queue-template" aria-label="WhatsApp template">
+            <option value="greenfield">Greenfield</option>
+            <option value="booksy">Booksy</option>
+            <option value="demo">Msg 2: Demo</option>
+            <option value="price">Price (£320)</option>
           </select>
-        </label>
-        <label>Eligibility basis
-          <select name="eligibility_basis">
-            <option value="pending_review">pending_review</option>
-            <option value="b2b_verified">b2b_verified</option>
-            <option value="express_consent">express_consent</option>
-            <option value="inbound_request">inbound_request</option>
-            <option value="manual_verified">manual_verified</option>
-          </select>
-        </label>
-        <label>Approval evidence <input name="approval_evidence" maxlength="500"></label>
-        <label class="inline-check"><input type="checkbox" name="outreach_eligible"> Outreach eligible</label>
-        <label>Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
-        <div class="actions">
-          <button type="submit" class="button primary">Save</button>
-          <button type="button" class="button secondary suppress">Suppress</button>
-          <button type="button" class="button secondary delete">Delete</button>
+          <button type="button" class="queue-preview" title="Preview / Edit" aria-label="Preview / Edit" aria-expanded="false">✎</button>
+          <a class="queue-wa" target="_blank" rel="noopener noreferrer">Open WA ↗</a>
         </div>
-        <p class="row-status" role="status"></p>
-      </form>
+        <textarea class="queue-message" aria-label="WhatsApp message" rows="5" hidden></textarea>
+        <div class="queue-line">
+          <button type="button" class="queue-contact">Mark Contacted</button>
+          <button type="button" class="queue-bad">Bad #</button>
+        </div>
+      </div>
+      <details class="queue-details">
+        <summary>Edit lead &amp; notes</summary>
+        <form class="lead-edit">
+          <label>Status <select name="status"></select></label>
+          <label>Website condition
+            <select name="website_condition">
+              <option value="none">none</option>
+              <option value="broken">broken</option>
+              <option value="social_only">social_only</option>
+              <option value="poor_mobile">poor_mobile</option>
+              <option value="adequate">adequate</option>
+              <option value="unknown">unknown</option>
+            </select>
+          </label>
+          <label>Eligibility basis
+            <select name="eligibility_basis">
+              <option value="pending_review">pending_review</option>
+              <option value="b2b_verified">b2b_verified</option>
+              <option value="express_consent">express_consent</option>
+              <option value="inbound_request">inbound_request</option>
+              <option value="manual_verified">manual_verified</option>
+            </select>
+          </label>
+          <label>Approval evidence <input name="approval_evidence" maxlength="500"></label>
+          <label class="inline-check"><input type="checkbox" name="outreach_eligible"> Outreach eligible</label>
+          <label>Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+          <div class="actions">
+            <button type="submit" class="button primary">Save</button>
+            <button type="button" class="button secondary suppress">Suppress</button>
+            <button type="button" class="button secondary delete">Delete</button>
+          </div>
+        </form>
+      </details>
+      <p class="row-status" role="status"></p>
     </article>
   </template>
 </body>
