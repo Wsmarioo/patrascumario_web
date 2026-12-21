@@ -53,10 +53,9 @@ export function renderHome(response, state, origin) {
       el.setAttribute("placeholder", contactLabel);
     } })
     .on('input[name="region"]', { element: el => el.setAttribute("value", region) })
-    .on("[data-demo]", { element: el => el.setAttribute("href", config.demo) })
+    .on("[data-demo]", { element: el => el.setAttribute("href", config.projects[el.getAttribute("data-demo")].url) })
     .on("[data-preview-img]", { element(el) {
-      el.setAttribute("src", config.previewImage);
-      el.setAttribute("alt", config.copy.previewAlt);
+      el.setAttribute("src", config.projects[el.getAttribute("data-preview-img")].image);
     } })
     .on("meta[content]", { element(el) {
       const values = {

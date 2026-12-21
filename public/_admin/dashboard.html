@@ -15,7 +15,7 @@
       <a class="brand" href="/"><span class="mark" aria-hidden="true">PM</span><span><b>Patrascu Mario</b><small>Web design</small></span></a>
       <nav class="admin-tabs" aria-label="Dashboard sections">
         <button type="button" class="tab-btn" data-tab="inquiries" aria-pressed="true">Inquiries</button>
-        <button type="button" class="tab-btn" data-tab="leads" aria-pressed="false">Leads (CRM)</button>
+        <button type="button" class="tab-btn" data-tab="leads" aria-pressed="false">Leads</button>
         <button type="button" class="tab-btn" data-tab="conversations" aria-pressed="false">Conversations</button>
         <button type="button" class="tab-btn" data-tab="discovery" aria-pressed="false">Discovery &amp; Enrichment</button>
         <button type="button" class="tab-btn" data-tab="suppressions" aria-pressed="false">Suppressions</button>
@@ -43,7 +43,7 @@
     </section>
 
     <section id="tab-leads" class="tab-panel" hidden>
-      <h1>Leads (CRM)</h1>
+      <h1>Leads &amp; outreach</h1>
       <dl class="summary summary-5">
         <div class="card"><dt>Total leads</dt><dd id="crm-total">—</dd></div>
         <div class="card"><dt>Qualified (50+)</dt><dd id="crm-qualified">—</dd></div>
@@ -111,7 +111,8 @@
         </details>
       </div>
 
-      <div class="toolbar">
+      <button class="copy" id="toggle-filters" aria-controls="lead-filters" aria-expanded="false">Search &amp; filters <b id="active-filters"></b></button>
+      <div class="toolbar" id="lead-filters">
         <div class="crm-filters">
           <label>Status
             <select id="crm-filter-status">
@@ -140,16 +141,17 @@
           </label>
         </div>
         <label>Search leads <input id="crm-search" type="search" placeholder="Business, city, contact or notes"></label>
+        <button type="button" class="copy" id="clear-queue">Clear filters</button>
       </div>
       <!-- Queue counts reflect the combined CRM filters. -->
       <div id="queue-presets" role="group" aria-label="Outreach presets">
-        <button type="button" value="ready">Ready to Send <b></b></button>
+        <button type="button" value="ready">Mobile prospects <b></b></button>
         <button type="button" value="contacted">Contacted <b></b></button>
         <button type="button" value="discussion" title="Includes In Discussion">Replied / Preview <b></b></button>
         <button type="button" value="landline">Landline Only <b></b></button>
         <button type="button" value="all">All <b></b></button>
       </div>
-      <small>Ready matches phone and website criteria only. Check permission before messaging. Open WA creates a draft.</small>
+      <small>Mobile prospects match phone and website criteria only. Check permission first. WhatsApp opens a draft. Mark contacted separately after sending.</small>
       <div id="queue-toast" role="status" hidden></div>
       <p id="crm-feedback" role="status">Open Leads tab to load.</p>
       <button type="button" class="copy" id="queue-refresh">Refresh leads</button>
@@ -309,18 +311,18 @@
       <div class="queue-tools">
         <div class="queue-line">
           <select class="queue-template" aria-label="WhatsApp template">
-            <option value="greenfield">Greenfield</option>
+            <option value="greenfield">Introduction</option>
             <option value="booksy">Booksy</option>
-            <option value="demo">Msg 2: Demo</option>
-            <option value="price">Price (£320)</option>
+            <option value="demo">Share demo</option>
+            <option value="price">UK price (£320)</option>
           </select>
-          <button type="button" class="queue-preview" title="Preview / Edit" aria-label="Preview / Edit" aria-expanded="false">✎</button>
-          <a class="queue-wa" target="_blank" rel="noopener noreferrer">Open WA ↗</a>
+          <button type="button" class="queue-preview" title="Preview / Edit" aria-label="Preview / Edit" aria-expanded="false">Edit</button>
+          <a class="queue-wa" target="_blank" rel="noopener noreferrer">WhatsApp ↗</a>
         </div>
         <textarea class="queue-message" aria-label="WhatsApp message" rows="5" hidden></textarea>
         <div class="queue-line">
           <button type="button" class="queue-contact">Mark Contacted</button>
-          <button type="button" class="queue-bad">Bad #</button>
+          <button type="button" class="queue-bad">Bad number</button>
         </div>
       </div>
       <details class="queue-details">

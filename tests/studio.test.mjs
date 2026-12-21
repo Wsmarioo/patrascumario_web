@@ -201,6 +201,12 @@ test("native HTMLRewriter personalizes the initial markup and sets both cookies"
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
+    for (const [name, project] of Object.entries(config.projects)) {
+      assert.equal(project.url, `https://web-studio-demos.bypatrascumario.workers.dev/${name}_v1/?lang=${config.lang}`);
+      assert.ok(html.includes('href="' + project.url + '"'));
+      assert.ok(html.includes('src="' + project.image + '"'));
+      assert.ok(readFileSync(new URL("../public" + project.image, import.meta.url)).length);
+    }
     for (const snippet of ['lang="' + config.lang + '"', config.copy.title, config.copy.price, config.copy.monthly,
       'class="screen"', config.previewImage, config.demo, 'name="pm-region" content="' + id + '"', 'name="pm-region-confirmed" content="true"',
       'value="' + config.method + '" selected', config.copy.bookingB]) assert.ok(html.includes(snippet), snippet);

@@ -246,3 +246,64 @@ html:has(body.admin-page) {
   #crm-leads .lead-contact { display:flex; flex-wrap:wrap; gap:6px 12px; }
   #crm-leads .crm-reasons { font-size:.72rem; }
 }
+
+/* Keep queue navigation distinct from the manual WhatsApp action. */
+.admin-page .wrap {width:min(1440px,95%)}
+.admin-page .nav {justify-content:space-between}
+.admin-tabs {margin:0;gap:4px}
+.admin-page .tab-btn {border-color:transparent;background:none;color:#b9c3d6}
+.admin-page .tab-btn[aria-pressed=true], #filters [aria-pressed=true], #conv-filters [aria-pressed=true],
+#queue-presets [aria-pressed=true] {color:#161535;background:#c3baff;border-color:#c3baff}
+.admin-page .brand .mark {background:#4435cb}
+.admin-page .summary {border-block:1px solid var(--line);gap:0}
+.admin-page .summary .card {background:none;border:none;padding:9px 10px}
+.summary dt {text-transform:none;font-size:.83rem;color:#b9c3d6}
+.summary dd {color:#dcd8ff}
+#tab-leads .toolbar {justify-content:start;padding:12px;background:var(--surface);border-radius:8px}
+#tab-leads .toolbar>label {flex:1 1 200px}
+#clear-queue {min-height:34px}
+#queue-presets button {border-radius:6px}
+#queue-presets+small {display:block;color:#bbc4d6;line-height:1.55}
+#crm-leads .lead-card:focus-within {border-color:#c3baff}
+.queue-line .queue-preview {font-size:.82rem}
+.queue-line a[href] {background:#126642}
+.queue-line a[href]:hover {background:#197952}
+.queue-line .queue-contact {flex:2}
+.queue-status {background:#282749;color:#dcd8ff}
+.contact-value {font-variant-numeric:tabular-nums;user-select:all}
+.admin-page :focus-visible {outline-color:#c3baff}
+.admin-page .crm-panel {min-width:0;overflow:auto}
+@media(min-width:951px){
+  #crm-leads .lead-card {grid-template-columns:1.25fr 1fr minmax(335px,1fr)}
+  .crm-panels:not(:has([open])) {display:flex}
+  .crm-panels:not(:has([open])) details {flex:1;padding-block:8px}
+}
+@media(max-width:1100px){
+  .admin-page .admin-tabs {order:4;flex-wrap:nowrap;overflow-x:auto;justify-content:start;width:100%;padding:5px}
+  .tab-btn {flex:none;min-height:44px}
+  .admin-page header {position:static}
+}
+@media(max-width:760px){
+  .admin-page .wrap {width:calc(100% - 24px)}
+  .admin-page :is(input:not([type=checkbox]),select,textarea) {font-size:16px;min-height:44px}
+  .admin-page button {min-height:44px}
+  #crm-leads .lead-card {padding:12px}
+  #tab-leads .toolbar {gap:8px}
+  #tab-leads .toolbar>label {flex-basis:100%}
+  #clear-queue {width:100%;min-height:44px}
+  #queue-presets {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #queue-presets button:last-child {grid-column:1/-1}
+  .queue-line .queue-wa {flex-basis:100%}
+  .queue-details summary {padding-block:12px}
+}
+#toggle-filters {display:none}
+@media(max-width:760px){
+  #toggle-filters {display:block;width:100%;text-align:left}
+  #toggle-filters::after {content:"+";float:right}
+  #toggle-filters[aria-expanded=true]::after {content:"−"}
+  #toggle-filters[aria-expanded=false]+#lead-filters {display:none}
+  #tab-leads .crm-panels:not(:has([open])) {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #tab-leads .crm-panels:not(:has([open])) details {padding:12px 6px}
+  #queue-presets {display:flex;flex-wrap:nowrap;overflow-x:auto;padding:5px 0}
+  #queue-presets button {flex:none}
+}

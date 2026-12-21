@@ -5,10 +5,8 @@ const contact = form.elements.contact_value;
 const method = form.elements.contact_method;
 const contactLabel = document.querySelector("#contact-label");
 const pickers = document.querySelectorAll("[data-region-picker]");
-const prompt = document.querySelector("#region-prompt");
 const feedback = document.querySelector("#feedback");
 const themeToggle = document.querySelector("#theme-toggle");
-const previewImg = document.querySelector("[data-preview-img]");
 const methods = {
   Facebook: { type: "url", key: "facebookValue", autocomplete: "url" },
   Email: { type: "email", key: "emailValue", autocomplete: "email" },
@@ -33,8 +31,10 @@ function applyTheme(theme) {
   if (!themeToggle) return;
   const isDark = theme === "dark";
   themeToggle.setAttribute("aria-pressed", String(isDark));
-  themeToggle.textContent = isDark ? "Light" : "Dark";
-  themeToggle.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
+  const labels = regions?.[region].copy || (region === "RO"
+    ? { light: "Luminos", dark: "Întunecat" } : { light: "Light", dark: "Dark" });
+  themeToggle.textContent = isDark ? labels.light : labels.dark;
+  themeToggle.setAttribute("aria-label", region === "RO" ? "Temă întunecată" : "Dark theme");
 }
 
 function setupTheme() {
@@ -81,11 +81,12 @@ function applyRegion(next) {
   }
   for (const picker of pickers) picker.value = next;
   for (const element of document.querySelectorAll("[data-region-label]")) element.textContent = config.label;
-  document.querySelector("[data-demo]").href = config.demo;
-  if (previewImg && config.previewImage) {
-    previewImg.src = config.previewImage;
-    previewImg.alt = config.copy.previewAlt || previewImg.alt;
+  for (const link of document.querySelectorAll("[data-demo]")) {
+    const project = config.projects[link.dataset.demo];
+    link.href = project.url;
+    link.querySelector("img").src = project.image;
   }
+  applyTheme(document.documentElement.dataset.theme);
   document.title = config.copy.title;
   meta("description").content = config.copy.desc;
   for (const [key, value] of Object.entries({
@@ -106,7 +107,6 @@ function applyRegion(next) {
 function saveRegion(next) {
   applyRegion(next);
   confirmed = true;
-  prompt.hidden = true;
   try { localStorage.setItem("pm_region_v2", next); } catch { /* Storage can be disabled. */ }
   // Serialize writes so rapid switches always leave the last selected cookie in place.
   regionWrite = regionWrite.then(() => fetch("/api/region", {
@@ -130,12 +130,6 @@ async function setupRegions() {
       picker.disabled = submitButton.disabled;
       picker.addEventListener("change", () => saveRegion(picker.value));
     }
-    document.querySelector("#confirm-region").addEventListener("click", () => saveRegion(region));
-    document.querySelector("#dismiss-region")?.addEventListener("click", () => {
-      confirmed = true;
-      prompt.hidden = true;
-    });
-    if (!confirmed) setTimeout(() => { prompt.hidden = confirmed; }, 700);
   } catch {
     // The edge-rendered page and form remain usable.
   }
@@ -264,17 +258,5 @@ form.addEventListener("submit", async event => {
   }
 });
 
-if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  const observer = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      entry.target.classList.add("revealed");
-      observer.unobserve(entry.target);
-    }
-  }, { threshold: 0.1 });
-  for (const section of document.querySelectorAll("[data-reveal]")) {
-    if (section.getBoundingClientRect().top >= innerHeight) observer.observe(section);
-  }
-}
 setupTheme();
 setupRegions();
