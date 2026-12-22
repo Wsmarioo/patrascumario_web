@@ -236,7 +236,22 @@ function classifyPhone(lead) {
   return { digits, kind: mobile ? "mobile" : "landline" };
 }
 
+function queueStageInfo(lead) {
+  if (["In Discussion", "Replied", "Preview Sent"].includes(lead.status)) {
+    return { rank: 0, key: "warm", label: "Warm reply" };
+  }
+  if (lead.status === "Contacted") {
+    return { rank: 1, key: "followup", label: "Follow-up" };
+  }
+  return { rank: 2, key: "opener", label: "New opener" };
+}
+
 const queuePresets = {
+  queued: lead => Boolean(String(lead.custom_draft || "").trim()) &&
+    classifyPhone(lead).kind === "mobile" &&
+    !/not working/i.test(lead.notes) &&
+    lead.status !== "Opted Out" &&
+    lead.eligibility_basis !== "suppressed",
   ready: lead => lead.status === "Discovered" && classifyPhone(lead).kind === "mobile" &&
     ["none", "social_only", "broken"].includes(lead.website_condition) && !/not working/i.test(lead.notes),
   contacted: lead => lead.status === "Contacted",
@@ -268,12 +283,19 @@ function showQueue(reset = false) {
     (!crmCity.value || row.city === crmCity.value) &&
     (!crmFilterEligible.value || String(row.outreach_eligible) === crmFilterEligible.value) &&
     [row.business_name, row.city, row.contact_value, row.notes].some(v => (v || "").toLowerCase().includes(q)));
-  activePreset ??= rows.some(queuePresets.ready) ? "ready" : "all";
+  activePreset ??= rows.some(queuePresets.queued) ? "queued" : rows.some(queuePresets.ready) ? "ready" : "all";
   for (const button of queueButtons) {
     button.setAttribute("aria-pressed", String(button.value === activePreset));
     button.querySelector("b").textContent = rows.filter(queuePresets[button.value]).length;
   }
   const matches = rows.filter(queuePresets[activePreset]);
+  if (activePreset === "queued") {
+    matches.sort((a, b) =>
+      queueStageInfo(a).rank - queueStageInfo(b).rank ||
+      (b.reviews_count || 0) - (a.reviews_count || 0) ||
+      a.id - b.id
+    );
+  }
   const page = crmPages.start(reset);
   if (!crmPages.accept(page, matches.length)) return;
   crmLeads = matches.slice(page.offset, page.offset + pageSize);
@@ -293,6 +315,7 @@ document.querySelector("#clear-queue").onclick = () => {
 
 // Store only edited drafts for the current page session, keyed by recipient and lead.
 const waDrafts = new Map();
+const openedWaLeads = new Set();
 const pendingActions = new Set();
 function messagesFor(lead) {
   const niche = ["auto_moto", "clinic_gym"].includes(lead.niche) ? lead.niche : "barber";
@@ -337,16 +360,31 @@ function bindOutreach(card, lead) {
 
   const select = find(".queue-template");
   const editor = find(".queue-message");
+  const snippet = find(".queue-snippet");
+  const stageBadge = find(".queue-stage");
   const link = find(".queue-wa");
   const toggle = find(".queue-preview");
   const templates = messagesFor(lead);
   const hasCustom = Boolean(templates.custom);
+  const isFollowup = ["Contacted", "In Discussion", "Replied", "Preview Sent"].includes(lead.status);
+  if (stageBadge && hasCustom) {
+    const stage = queueStageInfo(lead);
+    stageBadge.dataset.stage = stage.key;
+    stageBadge.textContent = stage.label;
+    stageBadge.hidden = false;
+  }
   const customOpt = select.querySelector('option[value="custom"]');
   if (customOpt) customOpt.hidden = !hasCustom;
   const key = lead.id + ":" + digits;
   const defaultTemplate = hasCustom ? "custom" : (lead.status === "Contacted" ? "followup" : "greenfield");
   const draft = waDrafts.get(key) || { template: defaultTemplate, edits: {} };
+  if (draft.template === "custom" && !hasCustom) draft.template = defaultTemplate;
   const blocked = lead.status === "Opted Out" || lead.eligibility_basis === "suppressed";
+  function syncSnippet() {
+    if (!snippet) return;
+    snippet.textContent = editor.value;
+    snippet.hidden = !hasCustom || !editor.hidden;
+  }
   function updateLink() {
     const enabled = kind === "mobile" && !/not working/i.test(lead.notes) && !blocked && !card.dataset.invalidated && editor.value.trim();
     link.setAttribute("aria-disabled", String(!enabled));
@@ -354,6 +392,7 @@ function bindOutreach(card, lead) {
       kind !== "mobile" ? "No recognised mobile" : /not working/i.test(lead.notes) ? "Number marked bad" : "Empty message";
     if (enabled) link.href = "https://wa.me/" + digits + "?text=" + encodeURIComponent(editor.value).replaceAll("'", "%27");
     else link.removeAttribute("href");
+    syncSnippet();
   }
   function fillDraft() {
     editor.value = draft.edits[select.value] ?? templates[select.value];
@@ -374,6 +413,7 @@ function bindOutreach(card, lead) {
     editor.hidden = !editor.hidden;
     toggle.setAttribute("aria-expanded", String(!editor.hidden));
     toggle.textContent = editor.hidden ? "Edit" : "Close";
+    syncSnippet();
     if (!editor.hidden) editor.focus();
   };
   fillDraft();
@@ -381,9 +421,22 @@ function bindOutreach(card, lead) {
   // Patch only the intended fields. Avoid truncating notes or overwriting another edit.
   const contacted = find(".queue-contact");
   const bad = find(".queue-bad");
+  if (hasCustom) {
+    contacted.textContent = isFollowup ? "Mark Follow-up Sent" : "Mark Sent";
+  }
+  if (openedWaLeads.has(lead.id)) {
+    card.classList.add("is-opened");
+    contacted.classList.add("is-opened");
+  }
+  link.onclick = () => {
+    if (!link.hasAttribute("href")) return;
+    openedWaLeads.add(lead.id);
+    card.classList.add("is-opened");
+    contacted.classList.add("is-opened");
+  };
   function syncButtons() {
     const busy = pendingActions.has(lead.id) || !!card.dataset.invalidated;
-    contacted.disabled = busy || blocked || lead.status === "Contacted";
+    contacted.disabled = busy || blocked || (!hasCustom && lead.status === "Contacted");
     bad.disabled = busy || !digits || /not working/i.test(lead.notes);
   }
   syncButtons();
@@ -393,7 +446,9 @@ function bindOutreach(card, lead) {
     if (pendingActions.has(lead.id) || card.dataset.invalidated || find('[type="submit"]').disabled) return;
     if (leadNoteDrafts.has(lead.id)) return queueToast("Save or reconcile your note first.");
     const date = new Date().toISOString().slice(0, 10);
-    const entry = sent ? "WA opener sent " + date : "WA number not working (" + date + ")";
+    const entry = sent
+      ? (hasCustom && isFollowup ? "WA follow-up sent " + date : "WA opener sent " + date)
+      : "WA number not working (" + date + ")";
     const notes = lead.notes ? lead.notes + " | " + entry : entry;
     if (notes.length > 2000) return queueToast("Shorten the note first. The limit is 2,000 characters.");
     pendingActions.add(lead.id);
@@ -402,11 +457,17 @@ function bindOutreach(card, lead) {
     for (const field of form.elements) field.disabled = true;
     try {
       const patch = { version: lead.version, notes };
-      if (sent) patch.status = "Contacted";
+      if (sent) {
+        if (!isFollowup) patch.status = "Contacted";
+        if (hasCustom) patch.mark_draft_sent = true;
+      } else if (hasCustom) {
+        patch.dismiss_draft = true;
+      }
       const { lead: saved } = await api(crmLeadsEndpoint + "/" + lead.id, {
         method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch)
       });
       if (saved?.id !== lead.id || !Number.isSafeInteger(saved.version) || saved.version <= lead.version) throw new Error("Unconfirmed lead update");
+      openedWaLeads.delete(lead.id);
       if (saved.status === "Opted Out" || (lead.outreach_eligible && !saved.outreach_eligible)) {
         notifyApprovalChange();
         await loadCrmLeads();
@@ -415,7 +476,7 @@ function bindOutreach(card, lead) {
         crmCounts.converted += Number(saved.status === "Converted") - Number(lead.status === "Converted");
         Object.assign(lead, saved);
       } else if (crmLoaded) await loadCrmLeads();
-      queueToast(lead.business_name + " · " + (sent ? saved.status : "Bad number recorded"));
+      queueToast(lead.business_name + " · " + (sent ? (hasCustom && isFollowup ? "Follow-up logged" : saved.status) : "Bad number recorded"));
     } catch (err) {
       if ([404,409].includes(err.status) || unconfirmedWrite(err)) invalidateApprovals();
       queueToast(err.message);
