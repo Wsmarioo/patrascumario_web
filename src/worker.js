@@ -1,10 +1,19 @@
 import { retryPendingAndFailedNotifications } from "./notifications.js";
-import { regions, isRegion, resolveRegion } from "./regions.js";
+import {
+  regions,
+  isRegion,
+  resolveRegion,
+  allowedRegionsForRequest,
+  canSelectRegion,
+  publicRegionsFor
+} from "./regions.js";
 import { json, readJson, createInquiry, adminApi } from "./inquiries.js";
 import { crmApi } from "./crm.js";
 import { automationApi, runAutomationBatch } from "./automation.js";
 import { communicationsApi } from "./communications.js";
 import { canAccessAdmin, hasSameOrigin } from "./access.js";
+
+const DEMO_HUB_URL = "https://web-studio-demos.bypatrascumario.workers.dev/";
 
 function safeDecode(value) {
   try {
@@ -21,10 +30,21 @@ function privateResponse(body, init = {}) {
   return new Response(body, { ...init, headers });
 }
 
-export function renderHome(response, state, origin) {
+export function renderHome(response, state, origin, allowed = null) {
   const { region, confirmed } = state;
   const config = regions[region];
+  const allowedList = Array.isArray(allowed) ? allowed : [region];
   const contactLabel = config.copy[config.method === "WhatsApp" ? "whatsappValue" : "facebookValue"];
+  // Escape "<" so raw JSON-LD inside <script> can never break out of the tag.
+  const jsonLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "ProfessionalService",
+    name: "Patrascu Mario - Web design",
+    url: origin + "/",
+    email: "bypatrascumario@gmail.com",
+    description: config.copy.desc,
+    founder: { "@type": "Person", name: "Patrascu Mario" }
+  }, null, 2).replaceAll("<", "\\u003c");
   const rewriter = new HTMLRewriter()
     .on("html", { element: el => el.setAttribute("lang", config.lang) })
     .on("head", { element: el => el.append(
@@ -32,13 +52,19 @@ export function renderHome(response, state, origin) {
       { html: true }
     ) })
     .on("title", { element: el => el.setInnerContent(config.copy.title) })
+    .on('script[type="application/ld+json"]', { element: el => el.setInnerContent(jsonLd, { html: true }) })
     .on("[data-text]", { element(el) {
       const key = el.getAttribute("data-text");
       if (Object.hasOwn(config.copy, key)) el.setInnerContent(config.copy[key]);
     } })
     .on("[data-region-label]", { element: el => el.setInnerContent(config.label) })
+    .on(".region", { element(el) {
+      if (allowedList.length <= 1) el.setAttribute("hidden", "");
+    } })
     .on("[data-region-picker] option", { element(el) {
-      if (el.getAttribute("value") === region) el.setAttribute("selected", "");
+      const value = el.getAttribute("value");
+      if (!allowedList.includes(value)) el.remove();
+      else if (value === region) el.setAttribute("selected", "");
       else el.removeAttribute("selected");
     } })
     .on('select[name="contact_method"] option', { element(el) {
@@ -54,6 +80,7 @@ export function renderHome(response, state, origin) {
     } })
     .on('input[name="region"]', { element: el => el.setAttribute("value", region) })
     .on("[data-demo]", { element: el => el.setAttribute("href", config.projects[el.getAttribute("data-demo")].url) })
+    .on("[data-hub]", { element: el => el.setAttribute("href", DEMO_HUB_URL) })
     .on("[data-preview-img]", { element(el) {
       el.setAttribute("src", config.projects[el.getAttribute("data-preview-img")].image);
     } })
@@ -78,23 +105,48 @@ async function serve(request, env, ctx) {
   const url = new URL(request.url);
   const { pathname, origin } = url;
   const method = request.method;
-  const state = resolveRegion(request);
+  const localDev = env.LOCAL_DEV === "true";
+
+  // Allow authenticated Cloudflare Access admin (or local dev) to preview any region via ?preview_region=
+  let allowAll = localDev;
+  let previewOverride = null;
+  const previewParam = url.searchParams.get("preview_region");
+  if (previewParam && isRegion(previewParam)) {
+    if (localDev || await canAccessAdmin(request, env)) {
+      allowAll = true;
+      previewOverride = previewParam;
+    }
+  }
+
+  const allowed = allowedRegionsForRequest(request, { allowAll });
+  const state = previewOverride
+    ? { region: previewOverride, confirmed: true }
+    : resolveRegion(request, { allowAll });
+
   if ((pathname === "/" || pathname === "/index.html") && ["GET", "HEAD"].includes(method)) {
     // Fetch the full template even for conditional requests and HEAD so validators
     // from the unlocalized static asset cannot bypass rewriting.
     const asset = await env.ASSETS.fetch(new Request(origin + "/index.html"));
     if (!asset.ok) return asset;
-    const rendered = renderHome(asset, state, origin);
+    const rendered = renderHome(asset, state, origin, allowed);
     if (method === "HEAD") {
       await rendered.body.cancel();
       return privateResponse(null, { headers: rendered.headers });
     }
     return rendered;
   }
-  if (pathname === "/api/regions" && method === "GET") return json(regions);
+  if (pathname === "/api/regions" && method === "GET") {
+    return privateResponse(JSON.stringify(publicRegionsFor(allowed)), {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" }
+    });
+  }
   if (pathname === "/api/region" && method === "POST") {
     const input = await readJson(request);
     if (!isRegion(input?.region)) return json({ error: "Invalid region" }, 400);
+    if (!canSelectRegion(request, input.region, { allowAll })) {
+      return json({ error: "Region not available" }, 403);
+    }
     const response = json({ region: input.region });
     const options = "; Path=/; Max-Age=31536000; SameSite=Lax; Secure; HttpOnly";
     response.headers.append("Set-Cookie", "pm_region=" + input.region + options);
@@ -102,7 +154,7 @@ async function serve(request, env, ctx) {
     return response;
   }
   if (pathname === "/api/inquiries" && method === "POST") {
-    return createInquiry(request, env, ctx, state.region);
+    return createInquiry(request, env, ctx, state.region, allowed);
   }
   const decodedPath = safeDecode(pathname);
   if (decodedPath === null) return json({ error: "Invalid path" }, 400);
