@@ -776,6 +776,18 @@ export async function crmApi(request, env, pathname) {
         if (!res.meta?.changes) {
           return json({ error: "Conflict: lead was modified concurrently" }, 409);
         }
+        // Clear pending D1 WhatsApp drafts when the owner marks a queued draft sent or flags a bad number.
+        if (input.mark_draft_sent === true || input.dismiss_draft === true) {
+          const nextDraftStatus = input.mark_draft_sent === true ? "sent_manual" : "rejected";
+          await env.DB.prepare(
+            `UPDATE messages
+             SET draft_status = ?, updated_at = ?
+             WHERE lead_id = ?
+               AND provider = 'whatsapp'
+               AND direction = 'outbound_draft'
+               AND draft_status IN ('draft', 'approved_manual')`
+          ).bind(nextDraftStatus, now, id).run();
+        }
         const updated = await env.DB.prepare(`${LEAD_SELECT_WITH_DRAFT} WHERE l.id = ?`).bind(id).first();
         return json({ lead: updated });
       } catch (err) {
