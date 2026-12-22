@@ -13,6 +13,8 @@ import { automationApi, runAutomationBatch } from "./automation.js";
 import { communicationsApi } from "./communications.js";
 import { canAccessAdmin, hasSameOrigin } from "./access.js";
 
+const DEMO_HUB_URL = "https://web-studio-demos.bypatrascumario.workers.dev/";
+
 function safeDecode(value) {
   try {
     return decodeURIComponent(value);
@@ -33,6 +35,15 @@ export function renderHome(response, state, origin, allowed = null) {
   const config = regions[region];
   const allowedList = Array.isArray(allowed) ? allowed : [region];
   const contactLabel = config.copy[config.method === "WhatsApp" ? "whatsappValue" : "facebookValue"];
+  const jsonLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "ProfessionalService",
+    name: "Patrascu Mario - Web design",
+    url: origin + "/",
+    email: "bypatrascumario@gmail.com",
+    description: config.copy.desc,
+    founder: { "@type": "Person", name: "Patrascu Mario" }
+  }, null, 2);
   const rewriter = new HTMLRewriter()
     .on("html", { element: el => el.setAttribute("lang", config.lang) })
     .on("head", { element: el => el.append(
@@ -40,6 +51,7 @@ export function renderHome(response, state, origin, allowed = null) {
       { html: true }
     ) })
     .on("title", { element: el => el.setInnerContent(config.copy.title) })
+    .on('script[type="application/ld+json"]', { element: el => el.setInnerContent(jsonLd) })
     .on("[data-text]", { element(el) {
       const key = el.getAttribute("data-text");
       if (Object.hasOwn(config.copy, key)) el.setInnerContent(config.copy[key]);
@@ -67,6 +79,7 @@ export function renderHome(response, state, origin, allowed = null) {
     } })
     .on('input[name="region"]', { element: el => el.setAttribute("value", region) })
     .on("[data-demo]", { element: el => el.setAttribute("href", config.projects[el.getAttribute("data-demo")].url) })
+    .on("[data-hub]", { element: el => el.setAttribute("href", DEMO_HUB_URL) })
     .on("[data-preview-img]", { element(el) {
       el.setAttribute("src", config.projects[el.getAttribute("data-preview-img")].image);
     } })
