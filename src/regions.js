@@ -2,7 +2,7 @@ const US = {
   "dark": "Dark",
   "light": "Light",
   "priceLink": "See pricing",
-  "hub": "All demos in English and Romanian",
+  "hub": "View all live demos",
   "fiction": "Use fictional details. These demos don’t send requests or make bookings.",
   "demos": "Try a customer’s next step",
   "clinic": "Choose a dental visit, check fees and preview a request.",
@@ -67,16 +67,16 @@ const US = {
   "email": "Email",
   "top": "Back to top",
   "title": "Patrascu Mario - Web design for local shops",
-  "desc": "Independent web design for local businesses. Try three live sites, check regional pricing and request a free preview.",
+  "desc": "Independent web design for local businesses. Try three live sites, check clear pricing and request a free preview.",
   "workflow": "How a site goes live",
   "step1": "Send your Maps link and prices",
   "step2": "Review your working preview in 24–48 hours",
   "step3": "Approve it and connect your domain",
   "mobile": "Built for phones first",
   "seo": "Google & Maps ready",
-  "region": "Region and currency",
+  "region": "Currency",
   "confirm": "Yes, keep it",
-  "prompt": "Your selected region is",
+  "prompt": "Your selected currency is",
   "promptEnd": "Would you like to keep it?",
   "method": "Preferred contact method",
   "facebookValue": "Facebook profile or Page link",
@@ -112,7 +112,7 @@ const RO = {
   "dark": "Întunecat",
   "light": "Luminos",
   "priceLink": "Tarife",
-  "hub": "Toate exemplele în engleză și română",
+  "hub": "Vezi toate exemplele live",
   "fiction": "Folosiți date fictive. Exemplele nu trimit cereri și nu fac programări.",
   "demos": "Ce poate face un client",
   "clinic": "Alegeți o vizită la dentist, verificați tarifele și previzualizați cererea.",
@@ -184,9 +184,9 @@ const RO = {
   "step3": "Aprobați site-ul și conectați domeniul",
   "mobile": "Gândit întâi pentru telefon",
   "seo": "Pregătit pentru Google și Maps",
-  "region": "Regiune și monedă",
-  "confirm": "Da, păstrați regiunea",
-  "prompt": "Regiunea selectată este",
+  "region": "Monedă",
+  "confirm": "Da, păstrați moneda",
+  "prompt": "Moneda selectată este",
   "promptEnd": "Doriți să o păstrați?",
   "method": "Metoda de contact preferată",
   "facebookValue": "Link către profilul sau pagina de Facebook",
@@ -203,11 +203,15 @@ const RO = {
 
 const copy = { US, UK, EU, RO };
 
+// Tier-1 international markets share FX-equivalent rates; RO is a separate local PPP tier.
+export const TIER1_REGIONS = ["US", "UK", "EU"];
+export const ALL_REGIONS = ["US", "UK", "EU", "RO"];
+
 export const regions = Object.fromEntries([
-  ["US", "United States (EN · USD)", "en_US", "Facebook"],
-  ["UK", "United Kingdom (EN · GBP)", "en_GB", "Facebook"],
-  ["EU", "Europe / Int. (EN · EUR)", "en", "Facebook"],
-  ["RO", "România (RO · RON)", "ro_RO", "WhatsApp"]
+  ["US", "USD ($)", "en_US", "Facebook"],
+  ["UK", "GBP (£)", "en_GB", "Facebook"],
+  ["EU", "EUR (€)", "en", "Facebook"],
+  ["RO", "RON", "ro_RO", "WhatsApp"]
 ].map(([id, label, locale, method]) => {
   const lang = id === "RO" ? "ro" : "en";
   const projects = Object.fromEntries(["barber", "auto_moto", "clinic_gym"].map(name => [name, {
@@ -226,11 +230,32 @@ export function isRegion(value) {
   return typeof value === "string" && Object.hasOwn(regions, value);
 }
 
-export function resolveRegion(request) {
+export function inferRegionFromCountry(country) {
+  return country === "RO" ? "RO" : country === "GB" ? "UK" : europe.has(country) ? "EU" : "US";
+}
+
+// Isolate PPP pricing tiers by Cloudflare edge country so Tier-1 visitors never see or select RO rates.
+export function allowedRegionsForRequest(request, { allowAll = false } = {}) {
+  if (allowAll) return ALL_REGIONS;
+  return request.cf?.country === "RO" ? ["RO"] : TIER1_REGIONS;
+}
+
+export function canSelectRegion(request, targetRegion, options = {}) {
+  return isRegion(targetRegion) && allowedRegionsForRequest(request, options).includes(targetRegion);
+}
+
+export function publicRegionsFor(allowed) {
+  const list = Array.isArray(allowed) ? allowed : TIER1_REGIONS;
+  return Object.fromEntries(list.filter(isRegion).map(id => [id, regions[id]]));
+}
+
+export function resolveRegion(request, options = {}) {
+  const allowed = allowedRegionsForRequest(request, options);
   const cookies = new Map((request.headers.get("cookie") || "").split(/;\s*/).map(pair => pair.split("=")));
   const saved = cookies.get("pm_region");
-  if (isRegion(saved)) return { region: saved, confirmed: cookies.get("pm_region_confirmed") === "1" };
-  const country = request.cf?.country;
-  const region = country === "RO" ? "RO" : country === "GB" ? "UK" : europe.has(country) ? "EU" : "US";
+  if (isRegion(saved) && allowed.includes(saved)) {
+    return { region: saved, confirmed: cookies.get("pm_region_confirmed") === "1" };
+  }
+  const region = inferRegionFromCountry(request.cf?.country);
   return { region, confirmed: false };
 }
