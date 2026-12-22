@@ -304,7 +304,7 @@ function exercise() {
     Object.assign(rows[2], mobile);
     Object.assign(rows[3], mobile, { contact_value: "442079460001" });
     Object.assign(rows[4], mobile, { notes: "Not Working" });
-    Object.assign(rows[124], mobile, { contact_value: "40712345678", website_condition: "broken" });
+    Object.assign(rows[124], mobile, { country: "RO", niche: "clinic_gym", contact_value: "40712345678", website_condition: "broken" });
     document.querySelector("[data-tab=leads]").click(); await wait();
     el("queue-refresh").click(); await wait();
     const ready = el("queue-presets").querySelector("[value=ready]");
@@ -326,12 +326,25 @@ function exercise() {
     row().querySelector(".queue-contact").click(); await wait();
     if (count() !== 1 || rows[2].status !== "Contacted" ||
         rows[2].notes !== batch + " | WA opener sent " + day) return;
+    const demoSelect = row().querySelector(".queue-template");
+    demoSelect.value = "demo";
+    demoSelect.dispatchEvent(new Event("change"));
+    if (!new URL(link().href).searchParams.get("text").includes("/clinic_gym_v1/?lang=ro")) return;
     row().querySelector(".queue-bad").click(); await wait();
     if (count() || rows[124].status !== "Discovered" ||
         rows[124].notes !== batch + " | WA number not working (" + day + ")") return;
     el("queue-presets").querySelector("[value=landline]").click();
     if (el("crm-leads").children.length !== 1 || link().hasAttribute("href")) return;
 
+    el("toggle-filters").click();
+    if (el("toggle-filters").getAttribute("aria-expanded") !== "true") return;
+    el("crm-search").value = "Nonexistent";
+    el("crm-search").dispatchEvent(new Event("input"));
+    if (row() || el("active-filters").textContent !== "(1)") return;
+    el("clear-queue").click();
+    if (el("active-filters").textContent) return;
+    if (el("crm-search").value || !row() || el("queue-presets").querySelector("[value=all]").getAttribute("aria-pressed") !== "true") return;
+    if (el("crm-leads").children[4].querySelector(".queue-wa").hasAttribute("href")) return;
     document.body.dataset.audit = "passed";
   };
 }

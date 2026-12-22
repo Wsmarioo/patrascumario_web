@@ -247,6 +247,11 @@ const queuePresets = {
 };
 const queueButtons = document.querySelectorAll("#queue-presets button");
 const crmCity = document.querySelector("#crm-city");
+const queueFields = [crmFilterStatus, crmFilterNiche, crmFilterEligible, crmCity, crmSearch];
+const filterToggle = document.querySelector("#toggle-filters");
+filterToggle.onclick = () => {
+  filterToggle.setAttribute("aria-expanded", String(filterToggle.getAttribute("aria-expanded") !== "true"));
+};
 let activePreset;
 let queueRows = [];
 let loadSequence = 0;
@@ -254,6 +259,8 @@ let loadSequence = 0;
 // Apply the same filters to every count before slicing the selected page.
 function showQueue(reset = false) {
   if (!crmLoaded) return;
+  const active = queueFields.filter(field => field.value.trim()).length;
+  document.querySelector("#active-filters").textContent = active ? `(${active})` : "";
   const q = crmSearch.value.trim().toLowerCase();
   const rows = queueRows.filter(row =>
     (!crmFilterStatus.value || row.status === crmFilterStatus.value) &&
@@ -270,23 +277,37 @@ function showQueue(reset = false) {
   const page = crmPages.start(reset);
   if (!crmPages.accept(page, matches.length)) return;
   crmLeads = matches.slice(page.offset, page.offset + pageSize);
-  renderCrmLeads(matches.length);
+  renderCrmLeads(matches.length, page.offset);
 }
 for (const button of queueButtons) button.onclick = () => {
   activePreset = button.value;
   showQueue(true);
 };
 
+document.querySelector("#clear-queue").onclick = () => {
+  for (const field of queueFields) field.value = "";
+  activePreset = "all";
+  showQueue(true);
+  crmSearch.focus();
+};
+
 // Store only edited drafts for the current page session, keyed by recipient and lead.
 const waDrafts = new Map();
 const pendingActions = new Set();
 function messagesFor(lead) {
+  const niche = ["auto_moto", "clinic_gym"].includes(lead.niche) ? lead.niche : "barber";
+  const romanian = /^(RO|Romania|România)$/i.test(lead.country?.trim());
+  const demo = "https://web-studio-demos.bypatrascumario.workers.dev/" + niche + "_v1/?lang=" + (romanian ? "ro" : "en");
   const shop = lead.business_name + (lead.city ? " in " + lead.city : "");
   const reviews = lead.reviews_count == null ? "" : ` I noticed your ${lead.reviews_count} Google reviews.`;
   return {
-    greenfield: `Hi, Mario here. I came across ${shop}.${reviews} Would you like to see a one-page site for your shop with prices, directions and a WhatsApp booking button? No booking app needed.`,
+    greenfield: romanian
+      ? `Bună ziua, sunt Mario. Am găsit ${lead.business_name} pe Google. V-ar interesa un exemplu de site cu tarife, adresă și contact prin WhatsApp?`
+      : `Hi, Mario here. I came across ${shop}.${reviews} Would you like to see a one-page site for your business with prices, directions and a WhatsApp button?`,
     booksy: `Hi, Mario here. I found ${shop}. I build one-page sites that show your cuts, prices and directions, then link straight to your Booksy or Fresha page. Can I send you an example?`,
-    demo: "Here’s the example I mentioned: https://web-studio-demos.bypatrascumario.workers.dev/barber_v1/?lang=en\nI’d adapt it to your photos, services and booking link. What do you think?",
+    demo: romanian
+      ? `Iată exemplul despre care am discutat. ${demo}\nÎl pot adapta cu fotografiile și serviciile dumneavoastră. Ce părere aveți?`
+      : `Here’s the example I mentioned. ${demo}\nI’d adapt it to your photos, services and booking link. What do you think?`,
     price: "It’s a flat £320 one-time fee, including two rounds of revisions. The deposit is 30% (£96), with the remaining 70% (£224) due when the site goes live."
   };
 }
@@ -319,8 +340,10 @@ function bindOutreach(card, lead) {
   const draft = waDrafts.get(key) || { template: "greenfield", edits: {} };
   const blocked = lead.status === "Opted Out" || lead.eligibility_basis === "suppressed";
   function updateLink() {
-    const enabled = kind === "mobile" && !blocked && !card.dataset.invalidated && editor.value.trim();
+    const enabled = kind === "mobile" && !/not working/i.test(lead.notes) && !blocked && !card.dataset.invalidated && editor.value.trim();
     link.setAttribute("aria-disabled", String(!enabled));
+    link.title = enabled ? "Review draft in WhatsApp" : blocked ? "Contact blocked" :
+      kind !== "mobile" ? "No recognised mobile" : /not working/i.test(lead.notes) ? "Number marked bad" : "Empty message";
     if (enabled) link.href = "https://wa.me/" + digits + "?text=" + encodeURIComponent(editor.value).replaceAll("'", "%27");
     else link.removeAttribute("href");
   }
@@ -342,6 +365,7 @@ function bindOutreach(card, lead) {
   toggle.onclick = () => {
     editor.hidden = !editor.hidden;
     toggle.setAttribute("aria-expanded", String(!editor.hidden));
+    toggle.textContent = editor.hidden ? "Edit" : "Close";
     if (!editor.hidden) editor.focus();
   };
   fillDraft();
@@ -394,11 +418,11 @@ function bindOutreach(card, lead) {
   }
 }
 
-function renderCrmLeads(totalFiltered = crmLeads.length) {
+function renderCrmLeads(totalFiltered = crmLeads.length, offset = 0) {
   crmContainer.replaceChildren();
   crmFeedback.textContent = crmLeads.length
-    ? `Showing ${crmLeads.length} of ${totalFiltered} matching lead(s)`
-    : "No leads match this filter.";
+    ? `Showing ${offset + 1}–${offset + crmLeads.length} of ${totalFiltered} matching leads`
+    : "No matches. Clear filters or choose another queue.";
   updateCrmSummary();
 
   for (const lead of crmLeads) {
