@@ -270,6 +270,16 @@ html:has(body.admin-page) {
 .queue-line a[href]:hover {background:#197952}
 .queue-line .queue-contact {flex:2}
 .queue-status {background:#282749;color:#dcd8ff}
+.queue-stage[data-stage=warm] {background:#3d1f0d;border-color:#d29922;color:#f8d27a}
+.queue-stage[data-stage=followup] {background:#1c2b4a;border-color:#58a6ff;color:#a5d6ff}
+.queue-stage[data-stage=opener] {background:#123321;border-color:#2ea043;color:#7ee787}
+.queue-snippet {
+  margin:0; padding:8px 10px; border-radius:6px;
+  background:#0d1117; border:1px solid #30363d;
+  color:#d0d7de; font-size:.8rem; line-height:1.45; white-space:pre-wrap;
+}
+#crm-leads .lead-card.is-opened {border-color:#3fb950}
+.queue-line .queue-contact.is-opened {background:#238636;border-color:#3fb950;color:#ffffff}
 .contact-value {font-variant-numeric:tabular-nums;user-select:all}
 .admin-page :focus-visible {outline-color:#c3baff}
 .admin-page .crm-panel {min-width:0;overflow:auto}
