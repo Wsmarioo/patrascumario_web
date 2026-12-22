@@ -304,6 +304,9 @@ function messagesFor(lead) {
     greenfield: romanian
       ? `Bună ziua, sunt Mario. Am găsit ${lead.business_name} pe Google. V-ar interesa un exemplu de site cu tarife, adresă și contact prin WhatsApp?`
       : `Hi, Mario here. I came across ${shop}.${reviews} Would you like to see a one-page site for your business with prices, directions and a WhatsApp button?`,
+    followup: romanian
+      ? `Bună ziua, revin scurt în cazul în care mesajul anterior s-a pierdut — vă pot trimite exemplul de site oricând aveți un minut liber.`
+      : `Hey, just bumping this in case it got buried in the weekend rush—happy to send over that quick demo link whenever you have a spare minute.`,
     booksy: `Hi, Mario here. I found ${shop}. I build one-page sites that show your cuts, prices and directions, then link straight to your Booksy or Fresha page. Can I send you an example?`,
     demo: romanian
       ? `Iată exemplul despre care am discutat. ${demo}\nÎl pot adapta cu fotografiile și serviciile dumneavoastră. Ce părere aveți?`
@@ -337,7 +340,8 @@ function bindOutreach(card, lead) {
   const toggle = find(".queue-preview");
   const templates = messagesFor(lead);
   const key = lead.id + ":" + digits;
-  const draft = waDrafts.get(key) || { template: "greenfield", edits: {} };
+  const defaultTemplate = lead.status === "Contacted" ? "followup" : "greenfield";
+  const draft = waDrafts.get(key) || { template: defaultTemplate, edits: {} };
   const blocked = lead.status === "Opted Out" || lead.eligibility_basis === "suppressed";
   function updateLink() {
     const enabled = kind === "mobile" && !/not working/i.test(lead.notes) && !blocked && !card.dataset.invalidated && editor.value.trim();
