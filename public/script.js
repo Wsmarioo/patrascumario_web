@@ -20,7 +20,7 @@ let submissionId;
 
 function showRetryTime() {
   feedbackKey = "retryAfter";
-  const label = regions?.[region].copy.retryAfter || (region === "RO"
+  const label = regions?.[region]?.copy.retryAfter || (region === "RO"
     ? "Prea multe încercări. Scrieți-mi prin e-mail sau încercați din nou după ora"
     : "Too many attempts. Email me directly or try again after");
   feedback.textContent = label + " " + new Date(retryAt).toLocaleTimeString() + ".";
@@ -31,7 +31,7 @@ function applyTheme(theme) {
   if (!themeToggle) return;
   const isDark = theme === "dark";
   themeToggle.setAttribute("aria-pressed", String(isDark));
-  const labels = regions?.[region].copy || (region === "RO"
+  const labels = regions?.[region]?.copy || (region === "RO"
     ? { light: "Luminos", dark: "Întunecat" } : { light: "Light", dark: "Dark" });
   themeToggle.textContent = isDark ? labels.light : labels.dark;
   themeToggle.setAttribute("aria-label", region === "RO" ? "Temă întunecată" : "Dark theme");
@@ -57,7 +57,7 @@ function setupTheme() {
 
 function updateContact(clearValue = false) {
   const config = methods[method.value];
-  const label = regions?.[region].copy[config.key] || ({
+  const label = regions?.[region]?.copy[config.key] || ({
     facebookValue: "Facebook profile or Page link",
     emailValue: "Email address",
     whatsappValue: "WhatsApp number with country code"
@@ -73,6 +73,7 @@ function updateContact(clearValue = false) {
 let regions;
 
 function applyRegion(next) {
+  if (!regions || !Object.hasOwn(regions, next)) return;
   const config = regions[next];
   region = next;
   document.documentElement.lang = config.lang;
@@ -105,6 +106,7 @@ function applyRegion(next) {
 }
 
 function saveRegion(next) {
+  if (!regions || !Object.hasOwn(regions, next)) return;
   applyRegion(next);
   confirmed = true;
   try { localStorage.setItem("pm_region_v2", next); } catch { /* Storage can be disabled. */ }
@@ -121,12 +123,24 @@ async function setupRegions() {
     const response = await fetch("/api/regions");
     if (!response.ok) return;
     regions = await response.json();
+    // Hide the currency switcher whenever only one regional pricing tier applies.
+    if (Object.keys(regions).length <= 1) {
+      for (const picker of pickers) {
+        const wrapper = picker.closest(".region");
+        if (wrapper) wrapper.hidden = true;
+      }
+      return;
+    }
     if (!confirmed && !submitButton.disabled) {
       let saved;
       try { saved = localStorage.getItem("pm_region_v2"); } catch { /* Continue with edge selection. */ }
-      if (saved && Object.hasOwn(regions, saved)) saveRegion(saved);
+      if (saved && Object.hasOwn(regions, saved) && saved !== region) saveRegion(saved);
     }
     for (const picker of pickers) {
+      for (const opt of [...picker.options]) {
+        if (!Object.hasOwn(regions, opt.value)) opt.remove();
+      }
+      if (Object.hasOwn(regions, region)) picker.value = region;
       picker.disabled = submitButton.disabled;
       picker.addEventListener("change", () => saveRegion(picker.value));
     }
@@ -161,7 +175,7 @@ form.addEventListener("submit", async event => {
   if (Date.now() < retryAt) return showRetryTime();
   const show = (key, fallback) => {
     feedbackKey = key;
-    feedback.textContent = regions?.[region].copy[key] || fallback;
+    feedback.textContent = regions?.[region]?.copy[key] || fallback;
   };
   if (!form.elements.business.value.trim()) {
     show("businessError", region === "RO" ? "Introduceți numele afacerii." : "Enter your business name.");
@@ -247,14 +261,16 @@ form.addEventListener("submit", async event => {
     submissionId = undefined;
     form.reset();
     form.elements.region.value = region;
-    if (regions) method.value = regions[region].method;
+    if (regions && Object.hasOwn(regions, region)) method.value = regions[region].method;
     updateContact();
     show("success", "Your request has been sent.");
   } catch {
     show("error", "I couldn’t confirm receipt. Please retry here without changing the form, or email me directly.");
   } finally {
     for (const control of controls) control.disabled = false;
-    if (regions) for (const picker of pickers) picker.disabled = false;
+    if (regions && Object.keys(regions).length > 1) {
+      for (const picker of pickers) picker.disabled = false;
+    }
   }
 });
 
