@@ -12,6 +12,8 @@ const methods = {
   Email: { type: "email", key: "emailValue", autocomplete: "email" },
   WhatsApp: { type: "tel", key: "whatsappValue", autocomplete: "tel" }
 };
+const previewRegion = new URLSearchParams(location.search).get("preview_region");
+const previewQuery = previewRegion ? "?preview_region=" + encodeURIComponent(previewRegion) : "";
 let region = meta("pm-region")?.content || "US";
 let confirmed = meta("pm-region-confirmed")?.content === "true";
 let feedbackKey = "";
@@ -111,7 +113,7 @@ function saveRegion(next) {
   confirmed = true;
   try { localStorage.setItem("pm_region_v2", next); } catch { /* Storage can be disabled. */ }
   // Serialize writes so rapid switches always leave the last selected cookie in place.
-  regionWrite = regionWrite.then(() => fetch("/api/region", {
+  regionWrite = regionWrite.then(() => fetch("/api/region" + previewQuery, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ region: next })
   })).catch(() => { /* Keep the browser fallback when the network is unavailable. */ });
 }
@@ -120,7 +122,7 @@ let regionWrite = Promise.resolve();
 async function setupRegions() {
   for (const picker of pickers) picker.disabled = true;
   try {
-    const response = await fetch("/api/regions");
+    const response = await fetch("/api/regions" + previewQuery);
     if (!response.ok) return;
     regions = await response.json();
     // Hide the currency switcher whenever only one regional pricing tier applies.
