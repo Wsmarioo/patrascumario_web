@@ -301,6 +301,7 @@ function messagesFor(lead) {
   const shop = lead.business_name + (lead.city ? " in " + lead.city : "");
   const reviews = lead.reviews_count == null ? "" : ` I noticed your ${lead.reviews_count} Google reviews.`;
   return {
+    custom: String(lead.custom_draft || "").trim(),
     greenfield: romanian
       ? `Bună ziua, sunt Mario. Am găsit ${lead.business_name} pe Google. V-ar interesa un exemplu de site cu tarife, adresă și contact prin WhatsApp?`
       : `Hi, Mario here. I came across ${shop}.${reviews} Would you like to see a one-page site for your business with prices, directions and a WhatsApp button?`,
@@ -339,8 +340,11 @@ function bindOutreach(card, lead) {
   const link = find(".queue-wa");
   const toggle = find(".queue-preview");
   const templates = messagesFor(lead);
+  const hasCustom = Boolean(templates.custom);
+  const customOpt = select.querySelector('option[value="custom"]');
+  if (customOpt) customOpt.hidden = !hasCustom;
   const key = lead.id + ":" + digits;
-  const defaultTemplate = lead.status === "Contacted" ? "followup" : "greenfield";
+  const defaultTemplate = hasCustom ? "custom" : (lead.status === "Contacted" ? "followup" : "greenfield");
   const draft = waDrafts.get(key) || { template: defaultTemplate, edits: {} };
   const blocked = lead.status === "Opted Out" || lead.eligibility_basis === "suppressed";
   function updateLink() {
