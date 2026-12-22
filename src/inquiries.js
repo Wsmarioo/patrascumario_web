@@ -112,7 +112,7 @@ export async function checkInquiryRateLimit(request, env, ctx) {
   return { limited: false };
 }
 
-export async function createInquiry(request, env, ctx, inferredRegion) {
+export async function createInquiry(request, env, ctx, inferredRegion, allowedRegions = null) {
   const rate = await checkInquiryRateLimit(request, env, ctx);
   if (rate.limited) {
     return Response.json(
@@ -124,8 +124,11 @@ export async function createInquiry(request, env, ctx, inferredRegion) {
   const lead = validateInquiry(input);
   if (!lead) return json({ error: "Invalid inquiry" }, 400);
 
-  // Resolve region and Cloudflare edge country metadata.
-  const region = isRegion(input.region) ? input.region : inferredRegion;
+  // Only honor client-submitted region when it belongs to the visitor's allowed pricing tier.
+  const allowed = Array.isArray(allowedRegions) ? allowedRegions : null;
+  const region = isRegion(input.region) && (!allowed || allowed.includes(input.region))
+    ? input.region
+    : inferredRegion;
   const country = /^[A-Z]{2}$/.test(request.cf?.country || "") ? request.cf.country : null;
 
   // H3: Persist inquiry and notification outbox row atomically in one D1 batch
