@@ -35,6 +35,7 @@ export function renderHome(response, state, origin, allowed = null) {
   const config = regions[region];
   const allowedList = Array.isArray(allowed) ? allowed : [region];
   const contactLabel = config.copy[config.method === "WhatsApp" ? "whatsappValue" : "facebookValue"];
+  // Escape "<" so raw JSON-LD inside <script> can never break out of the tag.
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",
     "@type": "ProfessionalService",
@@ -43,7 +44,7 @@ export function renderHome(response, state, origin, allowed = null) {
     email: "bypatrascumario@gmail.com",
     description: config.copy.desc,
     founder: { "@type": "Person", name: "Patrascu Mario" }
-  }, null, 2);
+  }, null, 2).replaceAll("<", "\\u003c");
   const rewriter = new HTMLRewriter()
     .on("html", { element: el => el.setAttribute("lang", config.lang) })
     .on("head", { element: el => el.append(
@@ -51,7 +52,7 @@ export function renderHome(response, state, origin, allowed = null) {
       { html: true }
     ) })
     .on("title", { element: el => el.setInnerContent(config.copy.title) })
-    .on('script[type="application/ld+json"]', { element: el => el.setInnerContent(jsonLd) })
+    .on('script[type="application/ld+json"]', { element: el => el.setInnerContent(jsonLd, { html: true }) })
     .on("[data-text]", { element(el) {
       const key = el.getAttribute("data-text");
       if (Object.hasOwn(config.copy, key)) el.setInnerContent(config.copy[key]);
