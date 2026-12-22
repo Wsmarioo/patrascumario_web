@@ -27,28 +27,30 @@ test("geo-tier lock blocks Tier-1 visitors from accessing RO pricing or spoofing
   }), { cf: { country: "RO" } });
   assert.deepEqual(resolveRegion(roLocked), { region: "RO", confirmed: false });
 
-  // GET /api/regions filters out RO/RON for Tier-1 IPs
-  const usRegionsRes = await worker.fetch(
-    Object.assign(new Request("https://studio.test/api/regions"), { cf: { country: "US" } }),
-    {},
-    {}
-  );
-  assert.equal(usRegionsRes.status, 200);
-  const usBody = await usRegionsRes.text();
-  assert.deepEqual(Object.keys(JSON.parse(usBody)).sort(), ["EU", "UK", "US"]);
-  assert.ok(!usBody.includes("500 – 600") && !usBody.includes("RON"));
+  // GET /api/regions filters out RO/RON for Tier-1 IPs, even with unauthenticated ?preview_region=RO
+  for (const path of ["/api/regions", "/api/regions?preview_region=RO"]) {
+    const usRegionsRes = await worker.fetch(
+      Object.assign(new Request("https://studio.test" + path), { cf: { country: "US" } }),
+      {},
+      {}
+    );
+    assert.equal(usRegionsRes.status, 200);
+    const usBody = await usRegionsRes.text();
+    assert.deepEqual(Object.keys(JSON.parse(usBody)).sort(), ["EU", "UK", "US"]);
+    assert.ok(!usBody.includes("500 – 600") && !usBody.includes("RON"));
+  }
 
-  // GET /api/regions returns only RO for Romanian IPs
+  // GET /api/regions returns only RO for Romanian IPs (and ignores unauthenticated ?preview_region=US)
   const roRegionsRes = await worker.fetch(
-    Object.assign(new Request("https://studio.test/api/regions"), { cf: { country: "RO" } }),
+    Object.assign(new Request("https://studio.test/api/regions?preview_region=US"), { cf: { country: "RO" } }),
     {},
     {}
   );
   assert.deepEqual(Object.keys(await roRegionsRes.json()), ["RO"]);
 
-  // POST /api/region rejects cross-tier downgrade with 403
+  // POST /api/region rejects cross-tier downgrade with 403 even with unauthenticated ?preview_region=RO
   const blockedPost = await worker.fetch(
-    Object.assign(new Request("https://studio.test/api/region", {
+    Object.assign(new Request("https://studio.test/api/region?preview_region=RO", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ region: "RO" })
@@ -81,6 +83,42 @@ test("geo-tier lock blocks Tier-1 visitors from accessing RO pricing or spoofing
     {}
   );
   assert.equal(allowedPost.status, 200);
+
+  // POST /api/inquiries ignores spoofed region: "RO" from a US IP and records "US"
+  let capturedRegion = null;
+  const mockDb = {
+    async batch(stmts) {
+      return Promise.all(stmts.map(s => s.run()));
+    },
+    prepare(sql) {
+      const exec = (args = []) => ({
+        async first() {
+          if (sql.includes("INSERT INTO rate_limits")) return { count: 1, expires_at: Math.floor(Date.now() / 1000) + 900 };
+          return null;
+        },
+        async run() {
+          if (sql.includes("INSERT INTO inquiries")) capturedRegion = args[1];
+          return { meta: { changes: 1 } };
+        }
+      });
+      return { ...exec(), bind: (...args) => exec(args) };
+    }
+  };
+  const spoofReq = Object.assign(new Request("https://studio.test/api/inquiries", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "198.51.100.42" },
+    body: JSON.stringify({
+      business: "Spoof Test Barber",
+      link: "https://example.test/listing",
+      contact_method: "Email",
+      contact_value: "owner@example.com",
+      notes: "",
+      region: "RO"
+    })
+  }), { cf: { country: "US" } });
+  const spoofRes = await worker.fetch(spoofReq, { DB: mockDb, RATE_LIMIT_SALT: "geo-test" }, {});
+  assert.equal(spoofRes.status, 201);
+  assert.equal(capturedRegion, "US");
 
   // Static public HTML never leaks RO/RON or regional pricing hints, and has no switcher inside pricing card
   assert.ok(!template.includes("România"));
