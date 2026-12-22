@@ -13,6 +13,19 @@ export const VERIFIED_ELIGIBILITY_BASES = new Set([
   "express_consent", "b2b_verified", "inbound_request", "manual_verified"
 ]);
 
+// Subquery attaching the newest D1-stored WhatsApp draft (written via MCP or automation) to each lead row.
+const LEAD_SELECT_WITH_DRAFT = `SELECT l.*,
+  COALESCE((
+    SELECT m.body_excerpt FROM messages m
+    WHERE m.lead_id = l.id
+      AND m.provider = 'whatsapp'
+      AND m.direction = 'outbound_draft'
+      AND m.draft_status IN ('draft', 'approved_manual')
+    ORDER BY m.id DESC
+    LIMIT 1
+  ), '') AS custom_draft
+FROM leads l`;
+
 function field(value, max) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
@@ -422,27 +435,27 @@ export async function crmApi(request, env, pathname) {
     const offset = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(Number(url.searchParams.get("offset"))) || 0));
 
     if (status && LEAD_STATUSES.has(status)) {
-      clauses.push("status = ?");
+      clauses.push("l.status = ?");
       params.push(status);
     }
     if (niche && LEAD_NICHES.has(niche)) {
-      clauses.push("niche = ?");
+      clauses.push("l.niche = ?");
       params.push(niche);
     }
     if (eligible === "1" || eligible === "0") {
-      clauses.push("outreach_eligible = ?");
+      clauses.push("l.outreach_eligible = ?");
       params.push(Number(eligible));
     }
     if (q) {
-      clauses.push("(LOWER(business_name) LIKE ? OR LOWER(city) LIKE ? OR LOWER(contact_value) LIKE ? OR LOWER(notes) LIKE ?)");
+      clauses.push("(LOWER(l.business_name) LIKE ? OR LOWER(l.city) LIKE ? OR LOWER(l.contact_value) LIKE ? OR LOWER(l.notes) LIKE ?)");
       const like = `%${q}%`;
       params.push(like, like, like, like);
     }
 
     const where = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
     const [{ results }, filteredCountRow, countsRow] = await Promise.all([
-      env.DB.prepare(`SELECT * FROM leads ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).bind(...params, limit, offset).all(),
-      env.DB.prepare(`SELECT COUNT(*) AS total FROM leads ${where}`).bind(...params).first(),
+      env.DB.prepare(`${LEAD_SELECT_WITH_DRAFT} ${where} ORDER BY l.id DESC LIMIT ? OFFSET ?`).bind(...params, limit, offset).all(),
+      env.DB.prepare(`SELECT COUNT(*) AS total FROM leads l ${where}`).bind(...params).first(),
       env.DB.prepare(
         `SELECT
            COUNT(*) AS total,
@@ -518,7 +531,7 @@ export async function crmApi(request, env, pathname) {
         data.quote_amount, data.legacy_status, data.listed_url, data.maps_url
       ).run();
 
-      const created = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(res.meta.last_row_id).first();
+      const created = await env.DB.prepare(`${LEAD_SELECT_WITH_DRAFT} WHERE l.id = ?`).bind(res.meta.last_row_id).first();
       return json({ lead: created }, 201);
     } catch (err) {
       if (String(err?.message || "").includes("Invalid recipient approval")) return json({error:"Recipient is blocked or requires historical review"},409);
@@ -763,7 +776,7 @@ export async function crmApi(request, env, pathname) {
         if (!res.meta?.changes) {
           return json({ error: "Conflict: lead was modified concurrently" }, 409);
         }
-        const updated = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
+        const updated = await env.DB.prepare(`${LEAD_SELECT_WITH_DRAFT} WHERE l.id = ?`).bind(id).first();
         return json({ lead: updated });
       } catch (err) {
         if (String(err?.message || "").includes("Invalid recipient approval")) return json({error:"Recipient is blocked or requires historical review"},409);
